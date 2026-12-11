@@ -109,7 +109,7 @@
 				NEXT_HIT_API_ORIGIN = "http://localhost:3000";
 				NEXT_HIT_APS_ENVIRONMENT = development;
 				NEXT_HIT_PUSH_ENTITLEMENTS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nexthit.pilot;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cjaratech.nexthit;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			}; name = Debug; };
 		470431989E5839FC32F35A62 /* App Release */ = {isa = XCBuildConfiguration; buildSettings = {
@@ -124,7 +124,7 @@
 				NEXT_HIT_API_ORIGIN = "http://localhost:3000";
 				NEXT_HIT_APS_ENVIRONMENT = production;
 				NEXT_HIT_PUSH_ENTITLEMENTS = "";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nexthit.pilot;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cjaratech.nexthit;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			}; name = Release; };
 		26172DBFF28380DEEEADAFC5 /* Tests Debug */ = {isa = XCBuildConfiguration; buildSettings = {
@@ -132,7 +132,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nexthit.pilot.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cjaratech.nexthit.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NextHit.app/NextHit";
 			}; name = Debug; };
@@ -141,7 +141,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = org.nexthit.pilot.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cjaratech.nexthit.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NextHit.app/NextHit";
 			}; name = Release; };

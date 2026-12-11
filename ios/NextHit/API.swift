@@ -128,7 +128,7 @@ enum SessionKeychain {
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "org.nexthit.pilot",
+            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.cjaratech.nexthit",
             kSecAttrAccount as String: "next-hit-session"
         ]
     }
