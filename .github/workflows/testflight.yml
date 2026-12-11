@@ -24,6 +24,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN }}
+          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN || 'https://nexthit.cjaratech.com' }}
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
         run: bash ios/testflight.sh
