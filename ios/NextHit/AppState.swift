@@ -1,0 +1,201 @@
+import Combine
+import SwiftUI
+import UserNotifications
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published private(set) var profile: DJProfile?
+    @Published private(set) var starting = true
+    @Published private(set) var restoreError: String?
+    @Published var path: [String] = []
+
+    let api: NextHitAPI
+    private(set) var token: String?
+    private var uploadedDevice: String?
+
+    init(api: NextHitAPI = .configured) {
+        self.api = api
+    }
+
+    func restore() async {
+        starting = true
+        restoreError = nil
+        defer { starting = false }
+        do {
+            guard let saved = try SessionKeychain.load() else { return }
+            let account = try await api.profile(token: saved)
+            setSession(saved, profile: account)
+        } catch let error as APIError where error.status == 401 {
+            try? SessionKeychain.clear()
+        } catch {
+            restoreError = "Couldn’t reconnect to Next Hit. Check your connection and try again."
+        }
+    }
+
+    func signIn(email: String, key: String) async throws {
+        let result = try await api.signIn(email: email, accessKey: key)
+        try SessionKeychain.save(result.token)
+        setSession(result.token, profile: result.dj)
+    }
+
+    func signOut() async throws {
+        if let token {
+            do { try await api.signOut(token: token) }
+            catch let error as APIError where error.status == 401 { }
+        }
+        try SessionKeychain.clear()
+        clearSession()
+    }
+
+    func requireToken() throws -> String {
+        guard let token else { throw APIError(status: 401, message: "Sign in to continue.") }
+        return token
+    }
+
+    func handleAuthError(_ error: Error) {
+        guard (error as? APIError)?.status == 401 else { return }
+        try? SessionKeychain.clear()
+        clearSession()
+    }
+
+    func setDefaultAlerts(_ mode: AlertMode) async throws {
+        profile = try await api.preferences(token: requireToken(), alerts: mode)
+        if mode != .off { await enableAlerts() }
+    }
+
+    func enableAlerts() async {
+        await PushCenter.shared.enable()
+        await uploadDeviceIfNeeded(PushCenter.shared.deviceToken)
+    }
+
+    func uploadDeviceIfNeeded(_ device: String?) async {
+        guard let device, let token, uploadedDevice != device else { return }
+        guard [.authorized, .provisional, .ephemeral].contains(PushCenter.shared.authorization) else { return }
+        do {
+            try await api.register(token: token, device: device)
+            if self.token == token { uploadedDevice = device }
+        } catch {
+            PushCenter.shared.uploadFailed()
+            handleAuthError(error)
+        }
+    }
+
+    func openAlert(_ eventID: String?) {
+        guard let destination = AlertPresentation.destination(eventID, signedIn: profile != nil) else { return }
+        if path.last != destination { path = [destination] }
+        PushCenter.shared.clearRoute()
+    }
+
+    private func setSession(_ token: String, profile: DJProfile) {
+        self.token = token
+        self.profile = profile
+        PushCenter.shared.signedIn = true
+        openAlert(PushCenter.shared.route)
+    }
+
+    private func clearSession() {
+        path = []
+        token = nil
+        profile = nil
+        uploadedDevice = nil
+        PushCenter.shared.signedIn = false
+        PushCenter.shared.visibleEventID = nil
+        PushCenter.shared.clearRoute()
+    }
+}
+
+@MainActor
+final class QueueModel: ObservableObject {
+    @Published private(set) var event: EventSummary?
+    @Published private(set) var contents = QueueContents()
+    @Published private(set) var lastUpdate: Date?
+    @Published private(set) var stale = false
+    @Published private(set) var unavailable = false
+    @Published private(set) var loading = false
+    @Published private(set) var saving = false
+    @Published var failure: String?
+
+    let eventID: String
+    private var clockOffset: TimeInterval = 0
+    private var revision = 0
+
+    init(eventID: String) {
+        self.eventID = eventID
+    }
+
+    var secondsToExpiry: TimeInterval? {
+        event?.closesAt?.timeIntervalSince(Date().addingTimeInterval(clockOffset))
+    }
+
+    func hideExpired() -> Bool {
+        guard let interval = secondsToExpiry, interval <= 0 else { return false }
+        expire()
+        return true
+    }
+
+    func refresh(using app: AppState, afterMutation: Bool = false, replacing: Bool = false) async {
+        guard !saving || afterMutation, !unavailable, !hideExpired() else { return }
+        if loading {
+            guard replacing || afterMutation else { return }
+            revision += 1
+        }
+        loading = true
+        let readRevision = revision
+        defer {
+            if readRevision == revision { loading = false }
+        }
+        do {
+            let snapshot = try await app.api.queue(token: app.requireToken(), eventID: eventID)
+            try Task.checkCancellation()
+            guard readRevision == revision else { return }
+            clockOffset = snapshot.updatedAt.timeIntervalSinceNow
+            event = snapshot.event
+            lastUpdate = snapshot.updatedAt
+            stale = false
+            failure = nil
+            withTransaction(Transaction(animation: nil)) {
+                contents.receive(snapshot.songs)
+            }
+        } catch {
+            guard !Task.isCancelled, readRevision == revision else { return }
+            app.handleAuthError(error)
+            if (error as? APIError)?.status == 404 {
+                expire()
+                return
+            }
+            stale = true
+        }
+    }
+
+    func markRead(_ id: String) {
+        contents.read(id)
+    }
+
+    func mutate(using app: AppState, action: (NextHitAPI, String) async throws -> EventSummary?) async {
+        guard !saving, !unavailable, !hideExpired() else { return }
+        revision += 1
+        loading = false
+        saving = true
+        failure = nil
+        defer { saving = false }
+        do {
+            if let updated = try await action(app.api, app.requireToken()) {
+                event = updated
+            }
+            await refresh(using: app, afterMutation: true)
+        } catch {
+            app.handleAuthError(error)
+            if (error as? APIError)?.status == 404 { expire() }
+            else { failure = error.localizedDescription }
+        }
+    }
+
+    private func expire() {
+        revision += 1
+        loading = false
+        event = nil
+        contents = QueueContents()
+        lastUpdate = nil
+        unavailable = true
+    }
+}

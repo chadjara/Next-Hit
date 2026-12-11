@@ -1,0 +1,136 @@
+:root {
+  color-scheme: dark;
+  --bg: #171916;
+  --field: #20231f;
+  --line: #61685e;
+  --rule: #3a4038;
+  --ink: #f6f4eb;
+  --muted: #c2c6ba;
+  --accent: #b7e8c7;
+  --accent-ink: #142318;
+  --error: #ffbabb;
+  font-family: Futura, "Avenir Next", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.5;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.top { border-bottom: 1px solid var(--rule); }
+.top-inner {
+  max-width: 35rem;
+  padding: 1rem clamp(1rem, 6vw, 2rem);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.mark {
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: .42rem;
+  background: var(--accent);
+}
+.mark i { height: .45rem; width: 2px; background: var(--accent-ink); border-radius: 2px; }
+.mark i:nth-child(2) { height: .8rem; }
+.mark i:nth-child(3) { height: .58rem; }
+.brand { font-size: 1.06rem; font-weight: 650; }
+main {
+  max-width: 35rem;
+  padding: clamp(1.6rem, 7vh, 4.5rem) clamp(1rem, 6vw, 2rem) 2rem;
+  margin-inline: auto;
+}
+.event { display: flex; align-items: baseline; gap: .55rem; color: var(--muted); overflow-wrap: anywhere; }
+.dot { width: .38rem; height: .38rem; background: var(--accent); border-radius: 50%; flex: 0 0 .38rem; align-self: flex-start; margin-top: .57em; }
+h1 {
+  margin: .22em 0 .85em;
+  font-size: 2rem;
+  line-height: 1.14;
+  letter-spacing: -.03em;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+h1:focus { outline: none; }
+p { margin: 0 0 1rem; overflow-wrap: anywhere; }
+#page-message { color: var(--muted); }
+fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  padding: .22rem;
+  gap: .25rem;
+  margin-bottom: 1.45rem;
+}
+.methods input, .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.methods label {
+  display: grid;
+  align-content: center;
+  min-height: 2.75rem;
+  padding: .5rem .2rem;
+  text-align: center;
+  font-size: .95rem;
+  border-radius: .4rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.methods input:checked + label { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+label { font-weight: 650; }
+input:not([type="radio"]) {
+  display: block;
+  width: 100%;
+  min-height: 3.2rem;
+  padding: .7rem .75rem;
+  margin: .35rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+}
+input::placeholder { color: #aeb4a8; opacity: 1; }
+.fields label:not(:first-child) { display: block; margin-top: 1rem; }
+.hint, .optional, .footnote { color: var(--muted); font-size: .875rem; font-weight: 400; }
+.hint { margin: .42rem 0 0; }
+.optional { margin-inline-start: .25em; }
+details { margin-top: .9rem; border-block: 1px solid var(--rule); }
+summary { color: var(--ink); min-height: 2.75rem; padding: .63rem 0; cursor: pointer; overflow-wrap: anywhere; }
+details[open] > div { margin: 0 0 1rem; }
+button {
+  min-height: 3.2rem;
+  border: 1px solid transparent;
+  border-radius: .45rem;
+  padding: .72rem 1rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+#send { width: 100%; margin-top: 1.35rem; }
+button:disabled { opacity: .7; cursor: wait; }
+.secondary { background: transparent; border-color: var(--line); color: var(--ink); }
+.footnote { margin-top: .6rem; text-align: center; }
+.error { margin: .75rem 0 0; color: var(--error); }
+:focus-visible, .methods input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: 3px; }
+[aria-invalid="true"] { border-color: var(--error) !important; }
+@media (max-width: 22rem) {
+  main { padding-top: 1.5rem; }
+  h1 { font-size: 1.8rem; }
+}

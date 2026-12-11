@@ -1,0 +1,270 @@
+import { accessHash, digest, randomToken } from "./crypto.mjs";
+import { APIError, alerts, boundedInt, cleanText, djEmail, durations, guestFields, invalid } from "./validation.mjs";
+
+const minute = 60_000;
+const hour = 60 * minute;
+const tidy = timestamp => timestamp == null ? null : new Date(timestamp).toISOString();
+const unauthorized = () => new APIError(401, "unauthorized", "Sign in to continue.");
+export const missing = () => new APIError(404, "not_found", "This event is unavailable.");
+const closed = {
+  draft: "Requests aren’t open yet.",
+  closed: "Requests are closed."
+};
+export const eventState = (event, now) => {
+  if (!event) return "closed";
+  if (event.expires_at == null) return "draft";
+  return event.closed_at != null || event.expires_at <= now ? "closed" : "open";
+};
+const guestInfo = (event, now) => ({ name: event && (event.expires_at == null || event.expires_at > now) ? event.name : null, state: eventState(event, now) });
+
+function rate(message, seconds) {
+  return new APIError(429, "rate_limited", message, { "Retry-After": String(seconds) });
+}
+
+function asEvent(row, origin, now) {
+  return {
+    id: row.id,
+    name: row.name,
+    duration: row.duration,
+    state: eventState(row, now),
+    closesAt: tidy(row.expires_at),
+    guestURL: new URL(`/r/${row.guest_token}`, origin).href,
+    alerts: row.alerts,
+    requestCount: row.request_count
+  };
+}
+
+const writeRequest = `
+  INSERT INTO requests
+    (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, match_key, url, provider, track_key)
+  SELECT ?1, e.id, COALESCE(
+    (SELECT r.song_id FROM requests r
+      WHERE r.event_id = e.id AND r.track_key = ?2 LIMIT 1),
+    (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(s.id) END FROM songs s
+      WHERE s.event_id = e.id AND s.match_key = ?3 AND NOT EXISTS (
+        SELECT 1 FROM requests r WHERE r.song_id = s.id AND r.provider = ?4 AND r.track_key <> ?2
+      )),
+    ?1
+  ), ?5, e.request_count + 1, ?6, ?7, ?8, ?9, ?3, ?10, ?4, ?2
+  FROM events e WHERE e.guest_token = ?11 AND e.expires_at > ?6 AND e.closed_at IS NULL
+    AND e.request_count < ?12
+    AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?7 AND r.created_at > ?13) < ?14
+    AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?7 AND r.created_at > ?13) < 30
+  ON CONFLICT (event_id, submission_id) DO NOTHING
+  RETURNING event_id
+`;
+
+const snapshot = `
+  SELECT e.*, COALESCE((
+    SELECT json_group_array(json_object(
+      'id', s.id, 'title', s.title, 'artist', s.artist,
+      'count', s.count, 'status', s.status, 'firstSequence', s.first_seq, 'lastSequence', s.last_seq,
+      'links', json(COALESCE((
+        SELECT json_group_array(json_object('url', l.url, 'provider', l.provider))
+        FROM (
+          SELECT r.url, r.provider FROM requests r WHERE r.song_id = s.id AND r.url IS NOT NULL
+          GROUP BY r.url, r.provider ORDER BY MIN(r.seq)
+        ) l
+      ), '[]'))
+    )) FROM (SELECT * FROM songs WHERE event_id = e.id ORDER BY first_seq) s
+  ), '[]') AS songs
+  FROM events e WHERE e.id = ? AND e.dj_id = ? AND (e.expires_at IS NULL OR e.expires_at > ?)
+`;
+
+export class Store {
+  constructor(env, clock, request) {
+    this.env = env;
+    this.db = env.DB;
+    this.clock = clock;
+    this.request = request;
+    this.origin = env.PUBLIC_ORIGIN || new URL(request.url).origin;
+    this.cap = boundedInt(env.EVENT_REQUEST_CAP, 150, 250);
+    this.rate = boundedInt(env.GUEST_RATE_PER_MINUTE, 8, 30);
+  }
+
+  get now() { return this.clock(); }
+
+  query(sql, ...values) {
+    return this.db.prepare(sql).bind(...values);
+  }
+
+  async ip(domain) {
+    const address = this.request.headers.get("cf-connecting-ip") ?? "local";
+    return accessHash(this.env.AUTH_PEPPER, domain, address);
+  }
+
+  async signIn(fields) {
+    const email = cleanText(fields.email, 254, "email address")?.toLowerCase();
+    const key = typeof fields.accessKey === "string" ? fields.accessKey.trim() : "";
+    if (!email || !djEmail.test(email) || !/^[\w-]{43}$/.test(key)) {
+      throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
+    }
+    const ip = await this.ip("login");
+    const attempts = await this.query(`
+      INSERT INTO login_limits VALUES (?, ?, 1)
+      ON CONFLICT(ip_hash,bucket) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 12
+      RETURNING attempts
+    `, ip, Math.floor(this.now / (10 * minute))).first();
+    if (!attempts) throw rate("Too many sign-in attempts. Try again shortly.", 600);
+    const hash = await accessHash(this.env.AUTH_PEPPER, "pilot", key);
+    const dj = await this.query("SELECT id, email, alerts FROM djs WHERE email = ? AND access_hash = ?", email, hash).first();
+    if (!dj) throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
+    const token = randomToken();
+    const expiry = this.now + 30 * 24 * hour;
+    await this.query("INSERT INTO sessions VALUES (?, ?, ?)", await digest(token), dj.id, expiry).run();
+    return { token, dj: { email: dj.email, alerts: dj.alerts } };
+  }
+
+  async auth() {
+    const token = this.request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
+    if (!token) throw unauthorized();
+    const session = await this.query(`
+      SELECT s.id AS session_id, d.id AS id, d.email, d.alerts
+      FROM sessions s JOIN djs d ON d.id = s.dj_id WHERE s.id = ? AND s.expires_at > ?
+    `, await digest(token), this.now).first();
+    if (!session) throw unauthorized();
+    return session;
+  }
+
+  async signOut(dj) {
+    await this.query("DELETE FROM sessions WHERE id = ? AND dj_id = ?", dj.session_id, dj.id).run();
+  }
+
+  async preferences(dj, preference) {
+    if (!alerts.has(preference)) throw invalid("Select a notification preference.");
+    await this.query("UPDATE djs SET alerts = ? WHERE id = ?", preference, dj.id).run();
+    return { email: dj.email, alerts: preference };
+  }
+
+  async registerDevice(dj, fields) {
+    const token = fields.token;
+    if (typeof token !== "string" || !/^(?:[0-9a-f]{2}){16,128}$/.test(token)) throw invalid("The notification device could not be registered.");
+    const result = await this.query(`
+      INSERT INTO devices VALUES (?, ?, ?)
+      ON CONFLICT(token) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at
+      WHERE NOT EXISTS (
+        SELECT 1 FROM sessions s WHERE s.id = devices.session_id AND s.dj_id <> ? AND s.expires_at > ?
+      )
+    `, token, dj.session_id, this.now, dj.id, this.now).run();
+    if (!result.meta.changes) {
+      throw new APIError(409, "device_in_use", "Sign out of the other Next Hit account on this device first.");
+    }
+  }
+
+  async events(dj) {
+    const { results } = await this.query(`
+      SELECT * FROM events WHERE dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY created_at DESC, id
+    `, dj.id, this.now).all();
+    return results.map(event => asEvent(event, this.origin, this.now));
+  }
+
+  async create(dj, fields) {
+    const name = cleanText(fields.name, 90, "event name");
+    const duration = fields.duration ?? 24;
+    if (!name) throw invalid("Enter an event name.");
+    if (!durations.has(duration)) throw invalid("Choose 6, 12, 24, or 48 hours.");
+    const row = await this.query(`
+      INSERT INTO events (id, dj_id, guest_token, name, duration, created_at)
+      SELECT ?, ?, ?, ?, ?, ? WHERE (
+        SELECT COUNT(*) FROM events WHERE dj_id = ? AND created_at > ?
+      ) < 15 RETURNING *
+    `, crypto.randomUUID(), dj.id, randomToken(24), name, duration, this.now, dj.id, this.now - hour).first();
+    if (!row) throw rate("Too many events were created recently. Try again later.", 3600);
+    return asEvent(row, this.origin, this.now);
+  }
+
+  async open(dj, eventID) {
+    const now = this.now;
+    const row = await this.query(`
+      UPDATE events SET expires_at = COALESCE(expires_at, ? + duration * 3600000)
+      WHERE id = ? AND dj_id = ? AND closed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+      RETURNING *
+    `, now, eventID, dj.id, now).first();
+    if (!row) {
+      const event = await this.ownerEvent(dj, eventID);
+      if (event.closed_at != null) throw new APIError(409, "event_closed", "Requests have already closed.");
+      throw missing();
+    }
+    return asEvent(row, this.origin, this.now);
+  }
+
+  async close(dj, eventID) {
+    const row = await this.query(`
+      UPDATE events SET closed_at = COALESCE(closed_at, ?)
+      WHERE id = ? AND dj_id = ? AND expires_at > ? RETURNING *
+    `, this.now, eventID, dj.id, this.now).first();
+    if (!row) {
+      await this.ownerEvent(dj, eventID);
+      throw new APIError(409, "event_not_open", "Open requests before closing the event.");
+    }
+    return asEvent(row, this.origin, this.now);
+  }
+
+  async override(dj, eventID, preference) {
+    if (preference !== null && !alerts.has(preference)) throw invalid("Select a notification preference.");
+    const row = await this.query(`
+      UPDATE events SET alerts = ? WHERE id = ? AND dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
+      RETURNING *
+    `, preference, eventID, dj.id, this.now).first();
+    if (!row) throw missing();
+    return asEvent(row, this.origin, this.now);
+  }
+
+  async ownerEvent(dj, eventID) {
+    const row = await this.query(`
+      SELECT * FROM events WHERE id = ? AND dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
+    `, eventID, dj.id, this.now).first();
+    if (!row) throw missing();
+    return row;
+  }
+
+  async queue(dj, eventID) {
+    const row = await this.query(snapshot, eventID, dj.id, this.now).first();
+    const now = this.now;
+    if (!row || (row.expires_at != null && row.expires_at <= now)) throw missing();
+    return { event: asEvent(row, this.origin, now), songs: JSON.parse(row.songs), updatedAt: tidy(now) };
+  }
+
+  async mark(dj, eventID, songID, status) {
+    const row = await this.query(`
+      UPDATE songs SET status = ? WHERE id = ? AND event_id = ? AND EXISTS (
+        SELECT 1 FROM events WHERE id = ? AND dj_id = ? AND expires_at > ?
+      ) RETURNING id
+    `, status, songID, eventID, eventID, dj.id, this.now).first();
+    if (!row) throw missing();
+  }
+
+  async guest(code) {
+    const event = await this.query("SELECT name, expires_at, closed_at FROM events WHERE guest_token = ?", code).first();
+    return guestInfo(event, this.now);
+  }
+
+  async submit(code, body) {
+    const fields = guestFields(body);
+    const ip = await this.ip("guest");
+    const now = this.now;
+    const result = await this.query(writeRequest,
+      crypto.randomUUID(), fields.trackKey, fields.matchKey, fields.provider, fields.submissionId,
+      now, ip, fields.title, fields.artist, fields.url, code, this.cap, now - minute, this.rate
+    ).first();
+    if (result) return { saved: true, eventID: result.event_id };
+    const event = await this.query("SELECT id, expires_at, closed_at, request_count FROM events WHERE guest_token = ?", code).first();
+    const state = eventState(event, this.now);
+    if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
+    const replay = await this.query("SELECT 1 FROM requests WHERE event_id = ? AND submission_id = ?", event.id, fields.submissionId).first();
+    if (replay) return { saved: true, eventID: null };
+    if (event.request_count >= this.cap) {
+      throw new APIError(503, "capacity", "This event’s request limit has been reached. Please try again later.", { "Retry-After": "60" });
+    }
+    throw rate("Too many requests in a short time. Try again in a minute.", 60);
+  }
+}
+
+export async function cleanup(db, now) {
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE expires_at <= ?").bind(now),
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    db.prepare("DELETE FROM login_limits WHERE bucket < ?").bind(Math.floor(now / (10 * minute)))
+  ]);
+}

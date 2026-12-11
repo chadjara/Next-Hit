@@ -1,0 +1,2 @@
+# Local only. Generate a different secret for production.
+AUTH_PEPPER=replace-with-an-openssl-rand-hex-32-value

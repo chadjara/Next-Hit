@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171916">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Next Hit · Song requests</title>
+  <link rel="icon" href="/mark.png" type="image/png">
+  <link rel="stylesheet" href="/guest.css">
+  <script type="module" src="/guest.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="brand">Next Hit</span>
+    </div>
+  </header>
+  <main>
+    <div id="event" class="event" hidden><span aria-hidden="true" class="dot"></span><span id="event-name"></span></div>
+    <section id="request" aria-labelledby="heading">
+      <h1 id="heading" tabindex="-1">Request a song</h1>
+      <p id="page-message" role="status">Checking requests…</p>
+      <button id="retry" class="secondary" type="button" hidden>Try again</button>
+      <form id="form" hidden novalidate>
+        <fieldset class="methods">
+          <legend class="sr-only">Request method</legend>
+          <input type="radio" id="choose-link" name="method" value="link" checked>
+          <label for="choose-link">Paste a link</label>
+          <input type="radio" id="choose-song" name="method" value="song">
+          <label for="choose-song">Type a song</label>
+        </fieldset>
+        <div id="link-fields" class="fields">
+          <label for="music-link">Song link</label>
+          <input id="music-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" maxlength="2048" aria-describedby="services">
+          <p id="services" class="hint">YouTube, Amazon Music, Apple Music, Spotify or Pandora</p>
+          <details id="add-details">
+            <summary>Add title and artist <span class="optional">Optional</span></summary>
+            <div id="detail-slot"></div>
+          </details>
+        </div>
+        <div id="song-slot" hidden></div>
+        <div id="song-fields" class="fields">
+          <label for="song-title">Song title</label>
+          <input id="song-title" type="text" maxlength="150" placeholder="Include the version if you know it">
+          <label for="song-artist">Artist <span class="optional">Optional</span></label>
+          <input id="song-artist" type="text" maxlength="120" placeholder="Artist name">
+        </div>
+        <p id="form-error" class="error" role="alert" hidden></p>
+        <button id="send" type="submit">Send Request</button>
+        <p class="footnote">The DJ decides what plays.</p>
+      </form>
+      <button id="another" class="secondary" type="button" hidden>Request another song</button>
+    </section>
+    <noscript>Enable JavaScript to send a song request.</noscript>
+  </main>
+</body>
+</html>

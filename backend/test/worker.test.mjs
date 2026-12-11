@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { webcrypto } from "node:crypto";
+import { before, after, test } from "node:test";
+import { Miniflare } from "miniflare";
+import { unstable_splitSqlQuery } from "wrangler";
+import { makeWorker } from "../src/index.mjs";
+import { accessHash, randomToken } from "../src/crypto.mjs";
+import { alertPayload, flushAlert, queueAlert } from "../src/push.mjs";
+
+const base = Date.UTC(2026, 11, 10, 18);
+const hr = 3_600_000;
+const secret = "worker-test-pepper-used-only-by-tests";
+let now = base;
+let mf, db, a, b, aID, bID, open, second, mainCode;
+const worker = makeWorker(() => now);
+const env = { AUTH_PEPPER: secret, GUEST_RATE_PER_MINUTE: "8", EVENT_REQUEST_CAP: "18" };
+const ctx = { waitUntil: promise => { void promise; } };
+
+async function call(path, { method = "GET", body, token, ip = "203.0.113.10" } = {}) {
+  const headers = { "cf-connecting-ip": ip };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body) headers["content-type"] = "application/json";
+  const response = await worker.fetch(new Request(`https://next-hit.test${path}`, {
+    method, headers, body: body && JSON.stringify(body)
+  }), env, ctx);
+  return { status: response.status, headers: response.headers, body: await response.json() };
+}
+
+async function dj(path, method, body, token = a) {
+  return call(`/api/dj/${path}`, { method, body, token });
+}
+const guest = (code, body, ip) => call(`/api/guest/${code}`, body ? {
+  method: "POST", body: { submissionId: crypto.randomUUID(), ...body }, ip
+} : {});
+const codeFor = event => new URL(event.guestURL).pathname.split("/").at(-1);
+const eventAction = (event, action) => `events/${event.id}/${action}`;
+
+before(async () => {
+  mf = new Miniflare({
+    workers: [{ config: {
+      name: "worker-tests",
+      compatibilityDate: "2026-06-01",
+      manifest: { mainModule: "test-runtime.mjs", modules: {
+        "test-runtime.mjs": { type: "esm", contents: "export default {}" }
+      } },
+      env: { DB: { type: "d1", id: "worker-test-db" } }
+    } }]
+  });
+  db = env.DB = await mf.getD1Database("DB");
+  const sql = await readFile(new URL("../migrations/0001_pilot.sql", import.meta.url), "utf8");
+  await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
+  for (const address of ["a@example.com", "b@example.com"]) {
+    const key = randomToken();
+    const id = crypto.randomUUID();
+    await db.prepare("INSERT INTO djs (id,email,access_hash) VALUES (?,?,?)")
+      .bind(id, address, await accessHash(secret, "pilot", key)).run();
+    const signedIn = await dj("sign-in", "POST", { email: address, accessKey: key });
+    assert.equal(signedIn.status, 200);
+    assert.equal(signedIn.body.dj.alerts, "off");
+    if (address.startsWith("a")) [aID, a] = [id, signedIn.body.token];
+    else [bID, b] = [id, signedIn.body.token];
+  }
+});
+after(async () => { await mf?.dispose(); });
+
+test("isolates simultaneous same-name events, with independent draft guest QR links", async () => {
+  const responses = await Promise.all([
+    dj("events", "POST", { name: "Orchard wedding" }),
+    dj("events", "POST", { name: "Orchard wedding", duration: 12 }, b)
+  ]);
+  responses.forEach(response => assert.equal(response.status, 201));
+  [open, second] = responses.map(response => response.body);
+  mainCode = codeFor(open);
+  assert.notEqual(mainCode, codeFor(second));
+  assert.equal(open.duration, 24);
+  assert.equal(open.closesAt, null);
+  assert.deepEqual((await guest(mainCode)).body, { name: open.name, state: "draft" });
+  assert.equal((await guest(mainCode, { title: "September" })).status, 409);
+  assert.deepEqual((await dj("events", "GET")).body.events.map(event => event.id), [open.id]);
+  for (const [action, method, body] of [
+    ["queue", "GET"], ["open", "POST"], ["close", "POST"], ["alerts", "PATCH", { alerts: "every" }]
+  ]) assert.equal((await dj(eventAction(open, action), method, body, b)).status, 404);
+  assert.equal((await call(`/api/dj/${eventAction(open, "queue")}`, { token: mainCode })).status, 401);
+  assert.equal((await dj("events", "POST", { name: "Invalid", duration: 49 })).status, 400);
+  now += 2 * hr;
+  const opened = await dj(eventAction(open, "open"), "POST");
+  assert.equal(opened.body.closesAt, new Date(now + 24 * hr).toISOString());
+  assert.equal(opened.body.guestURL, open.guestURL);
+  assert.equal((await guest(mainCode)).body.state, "open");
+  assert.equal((await guest(codeFor(second))).body.state, "draft");
+  await dj(eventAction(second, "open"), "POST", undefined, b);
+  assert.equal((await guest(codeFor(second))).body.state, "open");
+  assert.equal((await guest(codeFor(second), { title: "Private to second event" }, "203.0.113.30")).status, 201);
+  assert.equal((await dj(eventAction(open, "queue"), "GET")).body.songs.length, 0);
+  assert.equal((await dj(eventAction(second, "queue"), "GET", undefined, b)).body.songs[0].title, "Private to second event");
+});
+
+test("accepts five providers and typed songs, groups clear repeats, and keeps versions distinct", async () => {
+  const services = [
+    ["youtube", "https://www.youtube.com/watch?v=Gs069dndIYk&t=2"],
+    ["amazon", "https://music.amazon.com/albums/B000000000?trackAsin=B000000001"],
+    ["apple", "https://music.apple.com/us/album/song/144081?i=144082"],
+    ["spotify", "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJV?si=one"],
+    ["pandora", "https://www.pandora.com/artist/an-artist/an-album/a-song/TR12345"]
+  ];
+  for (const [index, [, url]] of services.entries()) {
+    const response = await guest(mainCode, { url }, `203.0.113.${50 + index}`);
+    assert.equal(response.status, 201);
+  }
+  const replayID = crypto.randomUUID();
+  const input = { submissionId: replayID, title: "September", artist: "Earth, Wind & Fire" };
+  const results = await Promise.all([
+    guest(mainCode, input, "203.0.113.60"),
+    guest(mainCode, input, "203.0.113.60"),
+    guest(mainCode, { title: " SEPTEMBER ", artist: "earth,  wind & fire" }, "203.0.113.60")
+  ]);
+  results.forEach(result => assert.equal(result.status, 201));
+  for (const body of [
+    { title: "September (Live)", artist: "Earth, Wind & Fire" },
+    { title: "September (Remix)", artist: "Earth, Wind & Fire" },
+    { title: "September" },
+    { title: "September" },
+    { url: "https://youtu.be/Gs069dndIYk?si=next", title: "September", artist: "Earth, Wind & Fire" },
+    { url: "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJA", title: "September", artist: "Earth, Wind & Fire" },
+    { url: "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJB", title: "September", artist: "Earth, Wind & Fire" }
+  ]) assert.equal((await guest(mainCode, body, "203.0.113.65")).status, 201);
+  const snapshot = (await dj(eventAction(open, "queue"), "GET")).body;
+  assert.equal(snapshot.event.requestCount, 14);
+  assert.equal(snapshot.songs.reduce((sum, song) => sum + song.count, 0), 14);
+  assert.deepEqual(snapshot.songs.slice(0, 5).map(song => [song.links[0].provider, song.links[0].url]), services);
+  assert.equal(snapshot.songs[0].count, 2);
+  assert.equal(snapshot.songs[0].title, "September");
+  assert.ok(snapshot.songs.some(song => song.title === "September (Live)" && song.count === 1));
+  assert.ok(snapshot.songs.some(song => song.title === "September (Remix)" && song.count === 1));
+  assert.equal(snapshot.songs.filter(song => song.title === "September" && !song.artist).length, 2);
+  assert.equal(snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJA"))).count, 1);
+  assert.notEqual(
+    snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJA"))).id,
+    snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJB"))).id
+  );
+  assert.deepEqual(snapshot.songs.map(song => song.firstSequence), snapshot.songs.map(song => song.firstSequence).toSorted((x, y) => x - y));
+  for (const url of ["https://open.spotify.com.evil.test/track/example", "https://youtube.com/playlist?list=abc", "https://music.apple.com/us/album/album/123", "http://youtu.be/Gs069dndIYk"]) {
+    assert.equal((await guest(mainCode, { url })).status, 400);
+  }
+  const song = snapshot.songs[0];
+  const markPath = eventAction(open, `songs/${song.id}`);
+  assert.equal((await dj(markPath, "PATCH", { status: "played" }, b)).status, 404);
+  for (const status of ["next", "played", "skipped"]) {
+    assert.equal((await dj(markPath, "PATCH", { status })).status, 200);
+    assert.equal((await dj(eventAction(open, "queue"), "GET")).body.songs[0].status, status);
+  }
+  assert.equal((await dj(eventAction(second, `songs/${song.id}`), "PATCH", { status: "played" }, b)).status, 404);
+});
+
+test("rate limits atomically, enforces capacity, and retains early-closed queues", async () => {
+  const created = (await dj("events", "POST", { name: "Capacity" })).body;
+  await dj(eventAction(created, "open"), "POST");
+  const code = codeFor(created);
+  const responses = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+    guest(code, { title: `Song ${index}` }, "203.0.113.70")
+  ));
+  assert.equal(responses.filter(response => response.status === 201).length, 8);
+  assert.equal(responses.filter(response => response.status === 429).length, 2);
+  assert.equal(responses.find(response => response.status === 429).headers.get("Retry-After"), "60");
+  for (let index = 0; index < 10; index++) {
+    assert.equal((await guest(code, { title: `More ${index}` }, `203.0.113.${80 + index}`)).status, 201);
+  }
+  assert.equal((await guest(code, { title: "Limit" }, "203.0.113.94")).body.code, "capacity");
+  const end = (await dj(eventAction(created, "close"), "POST")).body;
+  assert.equal(end.state, "closed");
+  assert.equal((await guest(code, { title: "Too late" })).status, 410);
+  assert.equal((await dj(eventAction(created, "queue"), "GET")).body.songs.length, 18);
+  assert.equal((await dj(eventAction(created, "open"), "POST")).status, 409);
+});
+
+test("server commits all four expiry options and scheduled cleanup cascades without traffic", async () => {
+  const anchor = now;
+  const initials = [];
+  for (const duration of [6, 12, 24, 48]) {
+    const created = (await dj("events", "POST", { name: `Duration ${duration}`, duration })).body;
+    const path = eventAction(created, "open");
+    const opened = (await dj(path, "POST")).body;
+    assert.equal(opened.closesAt, new Date(anchor + duration * hr).toISOString());
+    assert.equal((await dj(path, "POST")).body.closesAt, opened.closesAt);
+    assert.equal((await guest(codeFor(created), { title: "Keep until cutoff" }, `203.0.113.${duration}`)).status, 201);
+    initials.push({ duration, event: created });
+  }
+
+  for (const { duration, event } of initials) {
+    now = anchor + duration * hr - 1;
+    assert.equal((await dj(eventAction(event, "queue"), "GET")).status, 200);
+    assert.equal((await guest(codeFor(event))).body.state, "open");
+    now++;
+    assert.equal((await dj(eventAction(event, "queue"), "GET")).status, 404);
+    assert.equal((await guest(codeFor(event), { title: "At cutoff" })).status, 410);
+    assert.ok(await db.prepare("SELECT id FROM events WHERE id=?").bind(event.id).first());
+    await worker.scheduled({ scheduledTime: now }, env);
+    for (const table of ["events", "songs", "requests"]) {
+      const column = table === "events" ? "id" : "event_id";
+      assert.equal(await db.prepare(`SELECT id FROM ${table} WHERE ${column}=?`).bind(event.id).first(), null);
+    }
+    assert.equal((await guest(codeFor(event))).body.state, "closed");
+  }
+});
+
+test("notification mode and override scope alerts to current owner, open events and active devices", async () => {
+  const keys = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const privateBytes = await webcrypto.subtle.exportKey("pkcs8", keys.privateKey);
+  const pushEnv = { ...env, APNS_TEAM_ID: "team", APNS_KEY_ID: "key", APNS_PRIVATE_KEY: Buffer.from(privateBytes).toString("base64"), APNS_TOPIC: "test.next.hit" };
+  const active = (await dj("events", "POST", { name: "Alerts" })).body;
+  const id = active.id;
+  await dj(eventAction(active, "open"), "POST");
+  const aDevice = "a1".repeat(32);
+  const bDevice = "b2".repeat(32);
+  assert.equal((await dj("device", "PUT", { token: aDevice })).status, 200);
+  assert.equal((await dj("device", "PUT", { token: bDevice }, b)).status, 200);
+  assert.equal((await dj("device", "PUT", { token: bDevice })).status, 409);
+  assert.equal((await dj("me", "GET")).body.alerts, "off");
+  await queueAlert(pushEnv, id, now);
+  assert.equal(await db.prepare("SELECT pending FROM alert_outbox WHERE event_id=?").bind(id).first(), null);
+  assert.equal((await dj("me", "PATCH", { alerts: "grouped" })).body.alerts, "grouped");
+  assert.equal((await dj(eventAction(active, "alerts"), "PATCH", { alerts: "off" })).body.alerts, "off");
+  await queueAlert(pushEnv, id, now);
+  assert.equal(await db.prepare("SELECT pending FROM alert_outbox WHERE event_id=?").bind(id).first(), null);
+  assert.equal((await dj(eventAction(active, "alerts"), "PATCH", { alerts: null })).body.alerts, null);
+  await Promise.all([queueAlert(pushEnv, id, now), queueAlert(pushEnv, id, now)]);
+  const delivered = [];
+  const send = async (url, options) => {
+    delivered.push([url, JSON.parse(options.body), options.headers]);
+    return new Response(null, { status: 200 });
+  };
+  await flushAlert(pushEnv, id, now + 29_999, send);
+  assert.equal(delivered.length, 0);
+  await flushAlert(pushEnv, id, now + 30_000, send);
+  assert.equal(delivered.length, 1);
+  assert.ok(delivered[0][0].endsWith(aDevice));
+  assert.deepEqual(delivered[0][1], alertPayload(id, 2, "grouped"));
+  assert.equal(delivered[0][2]["apns-expiration"], "0");
+  now += 40_000;
+  assert.equal((await dj(eventAction(active, "alerts"), "PATCH", { alerts: "every" })).body.alerts, "every");
+  await queueAlert(pushEnv, id, now, () => now, send);
+  assert.equal(delivered.length, 2);
+  assert.deepEqual(delivered[1][1], alertPayload(id, 1, "every"));
+  assert.equal(delivered[1][2]["apns-collapse-id"], undefined);
+  await queueAlert(pushEnv, id, now, () => now, send);
+  assert.equal(delivered.length, 2);
+  const draft = (await dj("events", "POST", { name: "Draft alerts" })).body;
+  await queueAlert(pushEnv, draft.id, now, () => now, send);
+  assert.equal(delivered.length, 2);
+  await dj(eventAction(active, "close"), "POST");
+  await flushAlert(pushEnv, id, now + 30_000, send);
+  assert.equal(delivered.length, 2);
+  assert.notEqual(aID, bID);
+  assert.equal((await dj("sign-out", "POST", undefined, b)).status, 200);
+  assert.equal((await dj("events", "GET", undefined, b)).status, 401);
+  assert.equal(await db.prepare("SELECT token FROM devices WHERE token=?").bind(bDevice).first(), null);
+});

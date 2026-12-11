@@ -1,0 +1,136 @@
+import Foundation
+
+enum AlertMode: String, Codable, CaseIterable, Identifiable {
+    case off, grouped, every
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .grouped: "Grouped Alerts"
+        case .every: "Every New Request"
+        }
+    }
+}
+
+enum EventPhase: String, Codable {
+    case draft, open, closed
+
+    var label: String {
+        switch self {
+        case .draft: "Ready to open"
+        case .open: "Requests open"
+        case .closed: "Requests closed"
+        }
+    }
+}
+
+struct DJProfile: Decodable {
+    let email: String
+    var alerts: AlertMode
+}
+
+struct EventSummary: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let duration: Int
+    var state: EventPhase
+    let closesAt: Date?
+    let guestURL: URL
+    let alerts: AlertMode?
+    let requestCount: Int
+}
+
+enum SongStatus: String, Codable, CaseIterable, Identifiable {
+    case pending, next, played, skipped
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .pending: "Pending"
+        case .next: "Play Next"
+        case .played: "Played"
+        case .skipped: "Skipped"
+        }
+    }
+}
+
+struct SongLink: Decodable, Identifiable, Equatable {
+    let url: URL
+    let provider: String
+    var id: URL { url }
+
+    var service: String {
+        switch provider {
+        case "youtube": "YouTube"
+        case "amazon": "Amazon Music"
+        case "apple": "Apple Music"
+        case "spotify": "Spotify"
+        case "pandora": "Pandora"
+        default: "Music link"
+        }
+    }
+}
+
+struct Song: Decodable, Identifiable, Equatable {
+    let id: String
+    let title: String?
+    let artist: String?
+    let count: Int
+    let status: SongStatus
+    let firstSequence: Int
+    let lastSequence: Int
+    let links: [SongLink]
+
+    var displayTitle: String {
+        title ?? links.first.map { "\($0.service) link" } ?? "Untitled request"
+    }
+}
+
+struct QueueSnapshot: Decodable {
+    let event: EventSummary
+    let songs: [Song]
+    let updatedAt: Date
+}
+
+struct QueueContents {
+    private(set) var songs: [Song] = []
+    private(set) var newIDs: Set<String> = []
+    private(set) var sequence: Int?
+
+    mutating func receive(_ snapshot: [Song]) {
+        if let sequence {
+            for song in snapshot where song.lastSequence > sequence {
+                newIDs.insert(song.id)
+            }
+        }
+        sequence = max(sequence ?? 0, snapshot.map(\.lastSequence).max() ?? 0)
+
+        let byID = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, $0) })
+        let previousIDs = Set(songs.map(\.id))
+        let existing = songs.compactMap { byID[$0.id] }
+        let additions = snapshot.filter { !previousIDs.contains($0.id) }
+            .sorted { $0.firstSequence < $1.firstSequence }
+        songs = existing + additions
+        newIDs.formIntersection(byID.keys)
+    }
+
+    mutating func read(_ id: String) {
+        newIDs.remove(id)
+    }
+}
+
+enum AlertPresentation: Equatable {
+    case ignore, quietRefresh, banner
+
+    static func decide(eventID: String?, visibleEventID: String?, signedIn: Bool) -> Self {
+        guard signedIn, let eventID, UUID(uuidString: eventID) != nil else { return .ignore }
+        return eventID == visibleEventID ? .quietRefresh : .banner
+    }
+
+    static func destination(_ eventID: String?, signedIn: Bool) -> String? {
+        guard signedIn, let eventID, UUID(uuidString: eventID) != nil else { return nil }
+        return eventID.lowercased()
+    }
+}
