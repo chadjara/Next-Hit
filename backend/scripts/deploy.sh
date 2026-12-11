@@ -16,7 +16,7 @@ fi
 database=next-hit-pilot
 hostname=nexthit.cjaratech.com
 config=$(mktemp --suffix=.json "$PWD/.next-hit-deploy.XXXXXX")
-secrets_file=$(mktemp)
+secrets_file=$(mktemp --suffix=.json)
 database_list=$(mktemp)
 trap 'rm -f "$config" "$secrets_file" "$database_list"' EXIT
 
