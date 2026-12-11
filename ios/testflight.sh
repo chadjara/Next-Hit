@@ -32,8 +32,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '%s' "$IOS_CERTIFICATE_BASE64" | base64 -D > "$work_dir/distribution.p12"
-printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$work_dir/app.mobileprovision"
+python3 - "$work_dir" <<'PYCODE'
+import base64
+import binascii
+import os
+import sys
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+for name, filename in (
+    ("IOS_CERTIFICATE_BASE64", "distribution.p12"),
+    ("IOS_PROVISIONING_PROFILE_BASE64", "app.mobileprovision"),
+):
+    try:
+        data = base64.b64decode("".join(os.environ[name].split()), validate=True)
+    except (ValueError, binascii.Error):
+        sys.exit(f"{name} is not valid Base64. Re-copy the encoded file into the GitHub secret.")
+    if not data or data[0] != 0x30:
+        sys.exit(f"{name} does not decode to a certificate bundle or provisioning profile.")
+    (folder / filename).write_bytes(data)
+PYCODE
 printf '%s\n' "$ASC_PRIVATE_KEY" > "$work_dir/AuthKey_$ASC_KEY_ID.p8"
 security cms -D -i "$work_dir/app.mobileprovision" > "$work_dir/profile.plist"
 plist=/usr/libexec/PlistBuddy
