@@ -18,7 +18,11 @@ if (!pepper && !options.includes("--remote")) {
 }
 if (!pepper || pepper.length < 32) throw new Error("Set the same AUTH_PEPPER used by the target Worker.");
 
-const key = randomToken();
+const suppliedKey = process.env.NEXT_HIT_DJ_ACCESS_KEY;
+if (suppliedKey !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(suppliedKey)) {
+  throw new Error("NEXT_HIT_DJ_ACCESS_KEY must be a 43-character Base64URL key.");
+}
+const key = suppliedKey ?? randomToken();
 const hash = await accessHash(pepper, "pilot", key);
 const escapeSQL = value => "'" + value.replaceAll("'", "''") + "'";
 const login = escapeSQL(email);
@@ -40,4 +44,5 @@ if (run.status !== 0) {
   console.error("Could not issue this invitation. Check database setup or use --rotate for an existing account.");
   process.exit(1);
 }
-console.log(`Email: ${email}\nPilot access key: ${key}\nShare the key privately with the DJ.`);
+if (suppliedKey) console.log("DJ access key registered.");
+else console.log(`Email: ${email}\nPilot access key: ${key}\nShare the key privately with the DJ.`);
