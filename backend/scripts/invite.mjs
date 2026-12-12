@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { accessHash, randomToken } from "../src/crypto.mjs";
-import { djEmail } from "../src/validation.mjs";
+import { djAccessKey, djEmail } from "../src/validation.mjs";
 
 const [, , address, ...options] = process.argv;
 const email = address?.trim().toLowerCase();
@@ -18,31 +18,27 @@ if (!pepper && !options.includes("--remote")) {
 }
 if (!pepper || pepper.length < 32) throw new Error("Set the same AUTH_PEPPER used by the target Worker.");
 
-const suppliedKey = process.env.NEXT_HIT_DJ_ACCESS_KEY;
-if (suppliedKey !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(suppliedKey)) {
-  throw new Error("NEXT_HIT_DJ_ACCESS_KEY must be a 43-character Base64URL key.");
+const providedKey = process.env.NEXT_HIT_DJ_ACCESS_KEY;
+const suppliedKey = djAccessKey(providedKey);
+if (providedKey !== undefined && !suppliedKey) {
+  throw new Error("NEXT_HIT_DJ_ACCESS_KEY must be between 5 and 128 characters.");
 }
 const key = suppliedKey ?? randomToken();
 const hash = await accessHash(pepper, "pilot", key);
 const escapeSQL = value => "'" + value.replaceAll("'", "''") + "'";
 const login = escapeSQL(email);
 const sql = options.includes("--rotate") ? `
-  BEGIN;
-  DELETE FROM sessions WHERE dj_id = (SELECT id FROM djs WHERE email = ${login});
   INSERT INTO djs (id, email, access_hash) VALUES ('${randomUUID()}', ${login}, '${hash}')
   ON CONFLICT(email) DO UPDATE SET access_hash = excluded.access_hash;
-  COMMIT;
 ` : `INSERT INTO djs (id, email, access_hash) VALUES ('${randomUUID()}', ${login}, '${hash}');`;
 
-// Wrangler's D1 execute batch handles the two rotation statements in one batch.
-const command = sql.replace(/^\s*(?:BEGIN;|COMMIT;)\s*$/gm, "");
 const run = spawnSync(process.execPath, [
   "node_modules/wrangler/bin/wrangler.js", "d1", "execute", "DB",
-  options.includes("--remote") ? "--remote" : "--local", "--command", command
+  options.includes("--remote") ? "--remote" : "--local", "--command", sql
 ], { encoding: "utf8" });
 if (run.status !== 0) {
   console.error("Could not issue this invitation. Check database setup or use --rotate for an existing account.");
   process.exit(1);
 }
-if (suppliedKey) console.log("DJ access key registered.");
+if (suppliedKey) console.log(options.includes("--rotate") ? "DJ access key replaced." : "DJ access key registered.");
 else console.log(`Email: ${email}\nPilot access key: ${key}\nShare the key privately with the DJ.`);

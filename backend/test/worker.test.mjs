@@ -48,8 +48,10 @@ before(async () => {
     } }]
   });
   db = env.DB = await mf.getD1Database("DB");
-  const sql = await readFile(new URL("../migrations/0001_pilot.sql", import.meta.url), "utf8");
-  await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
+  for (const name of ["0001_pilot.sql", "0002_revoke_sessions_on_key_change.sql"]) {
+    const sql = await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8");
+    await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
+  }
   for (const address of ["a@example.com", "b@example.com"]) {
     const key = randomToken();
     const id = crypto.randomUUID();
@@ -63,6 +65,35 @@ before(async () => {
   }
 });
 after(async () => { await mf?.dispose(); });
+
+test("accepts a short DJ test code and revokes old sessions on key rotation", async () => {
+  const email = "passphrase@example.com";
+  const id = crypto.randomUUID();
+  const oldKey = randomToken();
+  const testCode = "beets";
+  await db.prepare("INSERT INTO djs (id, email, access_hash) VALUES (?, ?, ?)")
+    .bind(id, email, await accessHash(secret, "pilot", oldKey)).run();
+  const signIn = accessKey => call("/api/dj/sign-in", {
+    method: "POST", body: { email, accessKey }, ip: "203.0.113.120",
+  });
+  const oldSession = await signIn(oldKey);
+  assert.equal(oldSession.status, 200);
+  const originalEvent = await dj("events", "POST", { name: "Keep this event" }, oldSession.body.token);
+  assert.equal(originalEvent.status, 201);
+
+  await db.prepare(`
+    INSERT INTO djs (id, email, access_hash) VALUES (?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET access_hash = excluded.access_hash
+  `).bind(crypto.randomUUID(), email, await accessHash(secret, "pilot", testCode)).run();
+
+  assert.equal((await signIn(oldKey)).status, 401);
+  assert.equal((await dj("events", "GET", null, oldSession.body.token)).status, 401);
+  assert.equal((await signIn("beet")).status, 401);
+  const newSession = await signIn(` ${testCode} `);
+  assert.equal(newSession.status, 200);
+  const events = await dj("events", "GET", null, newSession.body.token);
+  assert.deepEqual(events.body.events.map(event => event.id), [originalEvent.body.id]);
+});
 
 test("isolates simultaneous same-name events, with independent draft guest QR links", async () => {
   const responses = await Promise.all([

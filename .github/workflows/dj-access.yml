@@ -6,6 +6,10 @@ on:
         description: Check the saved sign-in without changing the DJ account
         type: boolean
         default: false
+      rotate_existing:
+        description: Replace the DJ key and revoke its old sessions
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +42,7 @@ jobs:
           AUTH_PEPPER: ${{ secrets.NEXT_HIT_AUTH_PEPPER }}
           NEXT_HIT_DJ_EMAIL: ${{ secrets.NEXT_HIT_DJ_EMAIL }}
           NEXT_HIT_DJ_ACCESS_KEY: ${{ secrets.NEXT_HIT_DJ_ACCESS_KEY }}
+          ROTATE_EXISTING: ${{ inputs.rotate_existing }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
           set -euo pipefail
@@ -55,7 +60,11 @@ jobs:
           binding.database_id = database.uuid;
           writeFileSync(path, JSON.stringify(config));
           JS
-          node scripts/invite.mjs "$NEXT_HIT_DJ_EMAIL" --remote
+          arguments=(--remote)
+          if [[ "$ROTATE_EXISTING" == "true" ]]; then
+            arguments+=(--rotate)
+          fi
+          node scripts/invite.mjs "$NEXT_HIT_DJ_EMAIL" "${arguments[@]}"
 
       - name: Verify live DJ sign-in
         env:

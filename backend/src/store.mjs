@@ -1,5 +1,5 @@
 import { accessHash, digest, randomToken } from "./crypto.mjs";
-import { APIError, alerts, boundedInt, cleanText, djEmail, durations, guestFields, invalid } from "./validation.mjs";
+import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -95,8 +95,8 @@ export class Store {
 
   async signIn(fields) {
     const email = cleanText(fields.email, 254, "email address")?.toLowerCase();
-    const key = typeof fields.accessKey === "string" ? fields.accessKey.trim() : "";
-    if (!email || !djEmail.test(email) || !/^[\w-]{43}$/.test(key)) {
+    const key = djAccessKey(fields.accessKey);
+    if (!email || !djEmail.test(email) || !key) {
       throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
     }
     const ip = await this.ip("login");
@@ -111,7 +111,12 @@ export class Store {
     if (!dj) throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
     const token = randomToken();
     const expiry = this.now + 30 * 24 * hour;
-    await this.query("INSERT INTO sessions VALUES (?, ?, ?)", await digest(token), dj.id, expiry).run();
+    const session = await this.query(`
+      INSERT INTO sessions (id, dj_id, expires_at)
+      SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ?
+      RETURNING id
+    `, await digest(token), expiry, dj.id, hash).first();
+    if (!session) throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
     return { token, dj: { email: dj.email, alerts: dj.alerts } };
   }
 

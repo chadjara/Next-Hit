@@ -13,6 +13,11 @@ export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const guestToken = /^[A-Za-z0-9_-]{32}$/;
 export const djEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export function djAccessKey(value) {
+  const key = typeof value === "string" ? value.trim() : "";
+  return key.length >= 5 && key.length <= 128 ? key : null;
+}
+
 export async function input(request) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
     throw new APIError(415, "unsupported_format", "Send JSON for this request.");
