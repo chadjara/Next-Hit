@@ -1,5 +1,11 @@
 name: Create DJ access
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Check the saved sign-in without changing the DJ account
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,8 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm ci
+      - if: inputs.verify_only == false
+        run: npm ci
       - name: Register the DJ in D1
+        if: inputs.verify_only == false
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -48,3 +56,30 @@ jobs:
           writeFileSync(path, JSON.stringify(config));
           JS
           node scripts/invite.mjs "$NEXT_HIT_DJ_EMAIL" --remote
+
+      - name: Verify live DJ sign-in
+        env:
+          NEXT_HIT_DJ_EMAIL: ${{ secrets.NEXT_HIT_DJ_EMAIL }}
+          NEXT_HIT_DJ_ACCESS_KEY: ${{ secrets.NEXT_HIT_DJ_ACCESS_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const base = "https://nexthit.cjaratech.com/api/dj/";
+          const { NEXT_HIT_DJ_EMAIL: email, NEXT_HIT_DJ_ACCESS_KEY: accessKey } = process.env;
+          if (!email || !accessKey) throw new Error("Both DJ repository secrets are required.");
+          const response = await fetch(base + "sign-in", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, accessKey }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) throw new Error("Live sign-in returned HTTP " + response.status);
+          const { token } = await response.json();
+          if (!token) throw new Error("Live sign-in did not return a session.");
+          const signOut = await fetch(base + "sign-out", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + token },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!signOut.ok) throw new Error("Sign-in succeeded, but test sign-out returned HTTP " + signOut.status);
+          console.log("Live sign-in and sign-out succeeded.");
+          JS
