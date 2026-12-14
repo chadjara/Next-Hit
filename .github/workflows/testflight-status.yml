@@ -90,6 +90,16 @@ jobs:
               return request(url);
             }
           }
+          async function internalState(detail, buildPath) {
+            if (detail || !buildPath) return detail?.attributes?.internalBuildState;
+            try {
+              const result = await request(buildPath + '/buildBetaDetail');
+              return result.data?.attributes?.internalBuildState;
+            } catch (error) {
+              // Apple can list the build before it has created the TestFlight details.
+              if (![403, 404].includes(error.status)) throw error;
+            }
+          }
           async function waitForTestFlight() {
             let complianceSaved = false;
             let assignmentSent = false;
@@ -98,14 +108,23 @@ jobs:
               const { data, included = [] } = await lookup();
               const target = data[0];
               const attributes = target?.attributes;
-              const state = included.find(item => item.type === 'buildBetaDetails')?.attributes.internalBuildState;
-              const assigned = included.some(isPersonalGroup);
               const processing = attributes?.processingState;
+              const buildPath = target && 'builds/' + encodeURIComponent(target.id);
+              const detail = included.find(item => item.type === 'buildBetaDetails');
+              const state = await internalState(detail, processing === 'VALID' ? buildPath : undefined);
+              const assigned = included.some(isPersonalGroup);
               console.log('Next Hit', build, processing ?? 'Not listed yet', state ?? 'No internal status yet');
+              if (target && processing === 'VALID') {
+                const encryption = attributes.usesNonExemptEncryption;
+                console.log('Apple build audience:', attributes.buildAudienceType ?? 'unknown',
+                            '| Non-exempt encryption:', typeof encryption === 'boolean' ? encryption : 'unknown');
+              }
               if (['INVALID', 'FAILED'].includes(processing) || state === 'PROCESSING_EXCEPTION') {
                 throw new Error('Apple could not process this build.');
               }
-              if (!target || !state || processing === 'PROCESSING' || state === 'PROCESSING') continue;
+              if (!target || processing === 'PROCESSING' || state === 'PROCESSING') continue;
+              const appleMarkedExempt = !state && attributes.usesNonExemptEncryption === false;
+              if (!state && !(enablePersonalTesting && appleMarkedExempt)) continue;
               if (!enablePersonalTesting && !recordExemptEncryption) {
                 console.log('Personal Testing linked:', url.searchParams.has('fields[betaGroups]') ? assigned : 'unknown');
                 return;
@@ -114,7 +133,6 @@ jobs:
                   attributes.buildAudienceType !== 'INTERNAL_ONLY') {
                 throw new Error('Expected a valid, internal-only Next Hit build matching the requested number.');
               }
-              const buildPath = 'builds/' + encodeURIComponent(target.id);
               if (state === 'MISSING_EXPORT_COMPLIANCE') {
                 if (!recordExemptEncryption || attributes.usesNonExemptEncryption === true) {
                   throw new Error('Apple still requires export compliance for this build.');
@@ -129,13 +147,15 @@ jobs:
                 continue;
               }
               if (state === 'IN_EXPORT_COMPLIANCE_REVIEW') continue;
-              if (!['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state)) {
+              const ready = ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(state);
+              if (state && !ready) {
                 throw new Error('Apple did not clear this build for internal testing.');
               }
               if (!enablePersonalTesting) return;
               if (assigned) {
                 console.log('Personal Testing linked: true');
-                return;
+                if (ready) return;
+                continue;
               }
               const query = new URLSearchParams({
                 'filter[app]': appId, 'filter[name]': groupName, 'filter[isInternalGroup]': 'true',
@@ -146,12 +166,14 @@ jobs:
               const [group] = groups;
               if (group.attributes.hasAccessToAllBuilds) {
                 console.log('Personal Testing has access to all builds.');
-                return;
+                if (ready) return;
+                continue;
               }
               query.set('filter[builds]', target.id);
               if ((await request('betaGroups?' + query)).data.some(item => item.id === group.id)) {
                 console.log('Personal Testing linked: true');
-                return;
+                if (ready) return;
+                continue;
               }
               if (!assignmentSent) {
                 try {
