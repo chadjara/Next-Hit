@@ -17,7 +17,7 @@ const identifier = 'com.cjaratech.nexthit';
 const name = 'Next Hit App Store Apple Sign In';
 const decode = bytes => JSON.parse(execFileSync('python3', ['-c', `
 import plistlib,json,sys,base64
-p=plistlib.load(sys.stdin.buffer)
+p=plistlib.loads(sys.stdin.buffer.read())
 print(json.dumps(dict(app=p['Entitlements']['application-identifier'],
   apple='Default' in p['Entitlements'].get('com.apple.developer.applesignin',[]),
   certificates=[base64.b64encode(c).decode() for c in p['DeveloperCertificates']])))
