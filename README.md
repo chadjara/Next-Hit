@@ -2,6 +2,21 @@
 
 Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It reads public song metadata without playing audio.
 
+## DJ accounts
+
+Choose **Create Account**, enter an email address, then enter the 8-digit code and a password (12–128 characters). Codes expire after 10 minutes or five guesses. Resend after one minute. **Forgot Password?** follows the same steps and signs out other devices. A reset can replace an invite key. Apple accounts use **Continue with Apple** for both signup and sign-in. Accounts never merge by email.
+
+In **Settings → Delete Account**, confirm the password or authenticate again with the same Apple account, then confirm permanent deletion. This removes sessions, devices, events, guest links, requests and queues. Apple authorization is revoked during deletion.
+
+### Service configuration
+
+1. Verify the sender domain in Resend. On Cloudflare Worker `next-hit-pilot`, set encrypted secrets `ACCOUNT_FROM` (a verified sender such as `Next Hit <accounts@your-domain.example>`) and `RESEND_API_KEY` (sending permission for that domain). Use encrypted secrets so Wrangler keeps these settings on deploy.
+2. Enable Sign in with Apple for `com.cjaratech.nexthit` in Apple Developer. Create a Sign in with Apple key for that primary App ID. Save `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (the complete multiline .p8) as encrypted Worker secrets. The App Store Connect upload key is a separate credential.
+3. Regenerate the distribution profile with Sign in with Apple and update GitHub Actions secret `IOS_PROVISIONING_PROFILE_BASE64`. The archive script enables Apple sign-in when the profile contains the Default entitlement. For manual builds set `NEXT_HIT_APPLE=YES` and use `NextHit/Apple.entitlements` with the appropriate signed profile.
+4. Apply migrations through `0003_accounts.sql` and deploy the Worker before releasing the iOS update. Keep the existing AUTH_PEPPER. Check the production sender, reset, Apple sign-in and deletion using disposable accounts. Never commit secrets or include codes in logs.
+
+Local development uses the same names in ignored `backend/.dev.vars`. Automated tests mock Resend and Apple's token, keys and revocation endpoints.
+
 ## Running an event
 
 - Sign in with your DJ email and password. Existing access keys still work in the Password field.
@@ -24,7 +39,7 @@ npm run invite -- dj@example.com
 npm run dev
 ```
 
-Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. An access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. There is no self-registration.
+Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. An access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. Existing invite keys continue to work alongside verified registration.
 
 Open `ios/NextHit.xcodeproj` in Xcode 16 or newer and run the **NextHit** scheme on an iPhone simulator. The project defaults to `http://localhost:3000`. Change the app target’s `NEXT_HIT_API_ORIGIN` build setting for an approved HTTPS Worker. Sign in, save a draft, and open **Guest Link & QR** to copy the link or share a printable PDF. The localhost URLs are suitable for the simulator and the Mac browser. A second device needs a reachable host and a matching Worker `PUBLIC_ORIGIN`.
 

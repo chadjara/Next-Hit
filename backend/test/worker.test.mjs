@@ -360,3 +360,66 @@ test("email ownership, single-use codes, session rotation and permanent deletion
   assert.equal(await db.prepare("SELECT id FROM djs WHERE email=?").bind(email).first(), null);
   assert.equal(await db.prepare("SELECT id FROM events WHERE name='Private'").first(), null);
 });
+
+test("Apple checks the signed identity, prevents email takeover and revokes before deletion", async t => {
+  const { generateKeyPair, exportPKCS8, exportJWK, SignJWT } = await import("jose");
+  const client = await generateKeyPair("ES256", { extractable: true });
+  const apple = await generateKeyPair("RS256");
+  env.APPLE_TEAM_ID = "team";
+  env.APPLE_KEY_ID = "key";
+  env.APPLE_PRIVATE_KEY = await exportPKCS8(client.privateKey);
+  const issuer = "https://appleid.apple.com";
+  let revoked = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url) === issuer + "/auth/keys") {
+      return Response.json({ keys: [{ ...await exportJWK(apple.publicKey), kid: "test" }] });
+    }
+    if (String(url) === issuer + "/auth/revoke") {
+      revoked = init.body.get("token") === "refresh";
+      return new Response("");
+    }
+    assert.equal(url, issuer + "/auth/token");
+    const code = init.body.get("code");
+    const email = code === "collision" ? "a@example.com" : code + "@example.com";
+    const id_token = await new SignJWT({ email, email_verified: true })
+      .setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer(issuer).setSubject(code)
+      .setAudience("com.cjaratech.nexthit").setIssuedAt().setExpirationTime("5m").sign(apple.privateKey);
+    return Response.json({ id_token, refresh_token: "refresh" });
+  });
+  const sign = code => dj("account/apple", "POST", { code });
+  assert.equal((await sign("collision")).status, 400);
+  const login = await sign("apple-user");
+  assert.equal(login.status, 200);
+  assert.equal(login.body.dj.apple, true);
+  assert.equal((await sign("apple-user")).status, 200);
+  const remove = code => dj("account/delete", "POST", { code }, login.body.token);
+  assert.equal((await remove("different")).status, 400);
+  assert.equal(revoked, false);
+  assert.equal((await remove("apple-user")).status, 200);
+  assert.equal(revoked, true);
+  assert.equal((await dj("me", "GET", undefined, login.body.token)).status, 401);
+});
+
+test("verification codes expire, lock after five guesses and cannot be spent twice concurrently", async t => {
+  env.RESEND_API_KEY = "mock";
+  env.ACCOUNT_FROM = "accounts@example.com";
+  let code;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    code = JSON.parse(init.body).text.match(/\d{8}/)[0];
+    return Response.json({});
+  });
+  const details = { email: "verify@example.com", purpose: "register" };
+  const send = () => dj("account/code", "POST", details);
+  const verify = value => dj("account/verify", "POST", { ...details, code: value, password: "my long test password" });
+  assert.equal((await send()).status, 200);
+  const wrong = code === "00000000" ? "11111111" : "00000000";
+  for (let i = 0; i < 5; i++) assert.equal((await verify(wrong)).status, 400);
+  assert.equal((await verify(code)).status, 400);
+  now += 61000;
+  assert.equal((await send()).status, 200);
+  now += 600000;
+  assert.equal((await verify(code)).status, 400);
+  assert.equal((await send()).status, 200);
+  const results = await Promise.all([verify(code), verify(code)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+});
