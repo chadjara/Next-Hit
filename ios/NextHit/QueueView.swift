@@ -297,14 +297,14 @@ struct QueueContent: View {
         VStack(alignment: .leading, spacing: 10) {
             if event.state == .draft {
                 EventStatus(phase: .draft)
+            } else if size >= .xxLarge {
+                EventStatus(phase: event.state)
+                guestCodeButton
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        EventStatus(phase: event.state).fixedSize()
-                        Spacer(minLength: 10)
-                        guestCodeButton.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 10) { EventStatus(phase: event.state); guestCodeButton }
+                HStack(spacing: 12) {
+                    EventStatus(phase: event.state)
+                    Spacer(minLength: 0)
+                    guestCodeButton
                 }
             }
             Text(event.name)
@@ -338,9 +338,15 @@ struct QueueContent: View {
     }
 
     private var guestCodeButton: some View {
-        Button(action: onShare) { Label("Guest QR", systemImage: "qrcode") }
-            .buttonStyle(BoothButtonStyle(compact: true))
-            .accessibilityLabel("Guest link and QR code")
+        Button(action: onShare) {
+            HStack(spacing: 8) {
+                Image(systemName: "qrcode").accessibilityHidden(true)
+                Text("Guest QR")
+            }
+            .fixedSize(horizontal: size < .xxLarge, vertical: false)
+        }
+        .buttonStyle(BoothButtonStyle(compact: true))
+        .accessibilityLabel("Guest link and QR code")
     }
 
     private var queueBar: some View {
