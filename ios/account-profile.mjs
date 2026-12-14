@@ -15,13 +15,16 @@ import { X509Certificate } from 'node:crypto';
 const configure = process.argv[2] === '--configure';
 const identifier = 'com.cjaratech.nexthit';
 const name = 'Next Hit App Store Apple Sign In';
+const unpack = bytes => process.platform === 'darwin'
+  ? execFileSync('security',['cms','-D'],{input:bytes,stdio:['pipe','pipe','pipe']})
+  : execFileSync('openssl',['smime','-inform','der','-verify','-noverify'],{input:bytes,stdio:['pipe','pipe','pipe']});
 const decode = bytes => JSON.parse(execFileSync('python3', ['-c', `
 import plistlib,json,sys,base64
 p=plistlib.loads(sys.stdin.buffer.read())
 print(json.dumps(dict(app=p['Entitlements']['application-identifier'],
   apple='Default' in p['Entitlements'].get('com.apple.developer.applesignin',[]),
   certificates=[base64.b64encode(c).decode() for c in p['DeveloperCertificates']])))
-`], { input: execFileSync('openssl',['smime','-inform','der','-verify','-noverify'],{input:bytes,stdio:['pipe','pipe','pipe']}) }));
+`], { input: unpack(bytes) }));
 const old = decode(Buffer.from(process.env.IOS_PROVISIONING_PROFILE_BASE64,'base64'));
 if (!old.app.endsWith('.'+identifier) || old.certificates.length !== 1) throw Error('Check original Next Hit profile');
 const cert = new X509Certificate(Buffer.from(old.certificates[0],'base64'));

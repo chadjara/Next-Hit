@@ -53,6 +53,7 @@ for name, filename in (
     (folder / filename).write_bytes(data)
 PYCODE
 printf '%s\n' "$ASC_PRIVATE_KEY" > "$work_dir/AuthKey_$ASC_KEY_ID.p8"
+node ios/account-profile.mjs "$work_dir/app.mobileprovision"
 security cms -D -i "$work_dir/app.mobileprovision" > "$work_dir/profile.plist"
 plist=/usr/libexec/PlistBuddy
 team_id=$("$plist" -c 'Print :TeamIdentifier:0' "$work_dir/profile.plist")

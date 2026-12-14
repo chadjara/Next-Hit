@@ -13,6 +13,23 @@ if [[ ${#AUTH_PEPPER} -lt 32 ]]; then
   exit 1
 fi
 
+# The Apple token issuer must match the team signing this app.
+if [[ -n "${IOS_PROVISIONING_PROFILE_BASE64:-}" ]]; then
+  APPLE_TEAM_ID=$(python3 - <<'PYCODE'
+import base64, os, plistlib, subprocess
+profile = base64.b64decode(os.environ['IOS_PROVISIONING_PROFILE_BASE64'])
+data = subprocess.run(['openssl','smime','-inform','der','-verify','-noverify'], input=profile, capture_output=True, check=True).stdout
+info = plistlib.loads(data)
+team = info['TeamIdentifier'][0]
+if info['Entitlements']['application-identifier'] != team + '.com.cjaratech.nexthit':
+    raise SystemExit('Unexpected Next Hit signing team')
+print(team)
+PYCODE
+)
+  export APPLE_TEAM_ID
+  unset IOS_PROVISIONING_PROFILE_BASE64
+fi
+
 database=next-hit-pilot
 hostname=nexthit.cjaratech.com
 config=$(mktemp --suffix=.json "$PWD/.next-hit-deploy.XXXXXX")
@@ -47,6 +64,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [, , path, secretsPath, databaseID, hostname] = process.argv;
 const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
 config.d1_databases[0].database_id = databaseID;
+if (process.env.APPLE_TEAM_ID) config.vars.APPLE_TEAM_ID = process.env.APPLE_TEAM_ID;
 config.vars.PUBLIC_ORIGIN = "https://" + hostname;
 config.routes = [{ pattern: hostname, custom_domain: true }];
 writeFileSync(path, JSON.stringify(config));
