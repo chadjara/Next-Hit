@@ -40,6 +40,28 @@ struct DJProfile: Decodable {
     var apple: Bool? = nil
     let email: String
     var alerts: AlertMode
+    var verificationDueAt: Date?
+    var verificationDeadline: Date?
+
+    var pendingConfirmation: EmailConfirmation? {
+        guard let verificationDueAt, let verificationDeadline else { return nil }
+        return EmailConfirmation(dueAt: verificationDueAt, deadline: verificationDeadline)
+    }
+}
+
+struct EmailConfirmation: Equatable {
+    enum Stage { case scheduled, ready, expired }
+    let dueAt: Date
+    let deadline: Date
+
+    func stage(at now: Date) -> Stage {
+        if now >= deadline { return .expired }
+        return now < dueAt ? .scheduled : .ready
+    }
+
+    static func validCode(_ text: String) -> Bool {
+        text.utf8.count == 8 && text.utf8.allSatisfy { (48...57).contains($0) }
+    }
 }
 
 struct EventSummary: Decodable, Identifiable {

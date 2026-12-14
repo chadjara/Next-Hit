@@ -2,6 +2,23 @@ import XCTest
 @testable import NextHit
 
 final class NextHitTests: XCTestCase {
+    func testConfirmationWindowAndOldProfiles() throws {
+        let start = Date(timeIntervalSince1970: 1_812_831_264)
+        let deadline = start.addingTimeInterval(6 * 86_400)
+        let profile = DJProfile(email: "dj@example.test", alerts: .off,
+                                verificationDueAt: start, verificationDeadline: deadline)
+        let pending = try XCTUnwrap(profile.pendingConfirmation)
+        XCTAssertEqual(pending.stage(at: start.addingTimeInterval(-1)), .scheduled)
+        XCTAssertEqual(pending.stage(at: start), .ready)
+        XCTAssertEqual(pending.stage(at: deadline.addingTimeInterval(-1)), .ready)
+        XCTAssertEqual(pending.stage(at: deadline), .expired)
+        let data = Data(#"{"email":"dj@example.test","alerts":"off"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(DJProfile.self, from: data).pendingConfirmation)
+        XCTAssertTrue(EmailConfirmation.validCode("01234567"))
+        XCTAssertFalse(EmailConfirmation.validCode("0123456"))
+        XCTAssertFalse(EmailConfirmation.validCode("0123456a"))
+    }
+
     private func song(_ id: String, first: Int, latest: Int, count: Int = 1) -> Song {
         Song(id: id, title: id, artist: "Artist", count: count, status: .pending,
              firstSequence: first, lastSequence: latest, links: [])
@@ -120,6 +137,14 @@ final class NextHitScreenTests: XCTestCase {
         try await capture("song", SongActions(song: songs[0], onStatus: { _ in }))
         try await capture("empty", NavigationStack { EventListContent(events: [], onCreate: {}) })
         try await capture("sign-in", SignInScreen(app: app))
+        let address = "dj@example.test"
+        let pending = EmailConfirmation(dueAt: updated, deadline: updated.addingTimeInterval(6 * 86_400))
+        try await capture("verify-email", AccountSheet(app: app, action: .confirm(deadline: pending.deadline), email: address))
+        try await capture("reset-password", AccountSheet(app: app, action: .reset, email: address))
+        try await capture("delete-account", AccountSheet(app: app, action: .delete, email: address))
+        try await capture("pending", NavigationStack {
+            EventListContent(events: [], onCreate: {}, pendingConfirmation: pending)
+        })
         try await capture("events", NavigationStack {
             EventListContent(events: [live, draft, closed], onCreate: {})
                 .navigationDestination(for: String.self) { _ in EmptyView() }
@@ -128,6 +153,7 @@ final class NextHitScreenTests: XCTestCase {
             QueueContent(event: draft, contents: QueueContents(), lastUpdate: updated)
         })
         for size in [DynamicTypeSize.large, .xxxLarge] {
+            try await capture("register", AccountSheet(app: app, action: .register, email: ""), size: size)
             try await capture("create", CreateEventView(app: app, onCreated: { _ in }), size: size)
             try await capture("share", GuestShareView(event: live), size: size)
             try await capture("queue", NavigationStack {

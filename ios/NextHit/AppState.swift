@@ -37,6 +37,26 @@ final class AppState: ObservableObject {
         try accept(result)
     }
 
+    func confirmAccount(code: String) async throws {
+        let session = try requireToken()
+        let confirmed = try await api.confirmAccount(token: session, code: code)
+        guard session == token else { return }
+        profile = confirmed
+    }
+
+    // A DJ can also finish confirmation on another device while the app is away.
+    func refreshPendingAccount() async {
+        guard let session = token, let pending = profile?.pendingConfirmation else { return }
+        do {
+            let current = try await api.profile(token: session)
+            guard !Task.isCancelled, session == token, profile?.pendingConfirmation == pending else { return }
+            profile = current
+        } catch {
+            guard !Task.isCancelled, session == token else { return }
+            handleAuthError(error)
+        }
+    }
+
     func deleteAccount(proof: [String: String]) async throws {
         try await api.deleteAccount(token: requireToken(), proof: proof)
         clearSession()

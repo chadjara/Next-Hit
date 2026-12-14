@@ -11,18 +11,23 @@ struct EventsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private enum Sheet: String, Identifiable {
-        case create, settings
+        case create, settings, confirm
         var id: String { rawValue }
     }
 
     var body: some View {
         EventListContent(events: events, onCreate: { sheet = .create },
                          onSettings: { sheet = .settings }, fetched: fetched, error: error,
-                         retry: { Task { await load() } })
+                         retry: { Task { await load() } },
+                         pendingConfirmation: app.profile?.pendingConfirmation,
+                         onConfirm: { sheet = .confirm })
             .task(id: app.path.isEmpty && scenePhase == .active) {
                 if app.path.isEmpty && scenePhase == .active { await load() }
             }
-            .refreshable { await load() }
+            .refreshable {
+                await load()
+                await app.refreshPendingAccount()
+            }
             .sheet(item: $sheet) { item in
                 switch item {
                 case .create:
@@ -34,7 +39,14 @@ struct EventsView: View {
                     }
                 case .settings:
                     NotificationSettings(app: app)
+                case .confirm:
+                    if let profile = app.profile, let pending = profile.pendingConfirmation {
+                        AccountSheet(app: app, action: .confirm(deadline: pending.deadline), email: profile.email)
+                    }
                 }
+            }
+            .onChange(of: app.profile?.pendingConfirmation) { _, pending in
+                if sheet == .confirm, pending == nil { sheet = nil }
             }
     }
 
@@ -62,6 +74,8 @@ struct EventListContent: View {
     var fetched = true
     var error: String?
     var retry: () -> Void = {}
+    var pendingConfirmation: EmailConfirmation?
+    var onConfirm: () -> Void = {}
 
     var body: some View {
         ScrollView {
@@ -81,6 +95,11 @@ struct EventListContent: View {
                 }
                 .padding(.vertical, 14)
                 Divider().overlay(Booth.line)
+
+                if let pendingConfirmation {
+                    ConfirmationNotice(pending: pendingConfirmation, onConfirm: onConfirm)
+                        .padding(.top, 18)
+                }
 
                 if let error {
                     VStack(alignment: .leading, spacing: 12) {
@@ -110,7 +129,9 @@ struct EventListContent: View {
                     }
                 } else if fetched && error == nil {
                     VStack(spacing: 12) {
-                        Vinyl(diameter: 136).padding(.bottom, 16)
+                        if pendingConfirmation == nil {
+                            Vinyl(diameter: 136).padding(.bottom, 16)
+                        }
                         Text("Your first event")
                             .font(Booth.type(24, relativeTo: .title2, strong: true))
                             .accessibilityAddTraits(.isHeader)
@@ -124,7 +145,7 @@ struct EventListContent: View {
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 52)
+                    .padding(.vertical, pendingConfirmation == nil ? 52 : 32)
                 }
             }
             .frame(maxWidth: 540)
@@ -147,6 +168,41 @@ struct EventListContent: View {
     private var createButton: some View {
         Button(action: onCreate) { Label("New Event", systemImage: "plus") }
             .buttonStyle(BoothButtonStyle(prominent: true, compact: true))
+    }
+}
+
+private struct ConfirmationNotice: View {
+    let pending: EmailConfirmation
+    let onConfirm: () -> Void
+
+    var body: some View {
+        // Change the prompt at each server-provided date without polling the API.
+        TimelineView(.explicit([Date.distantPast, pending.dueAt, pending.deadline])) { timeline in
+            let stage = pending.stage(at: timeline.date)
+            let deadline = pending.deadline.formatted(date: .abbreviated, time: .shortened)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(stage == .scheduled ? "Email confirmation scheduled" : "Email confirmation",
+                      systemImage: "envelope.badge")
+                    .font(Booth.type(15, relativeTo: .subheadline, strong: true))
+                    .foregroundStyle(Booth.violet)
+                    .accessibilityAddTraits(.isHeader)
+                switch stage {
+                case .scheduled:
+                    let start = pending.dueAt.formatted(date: .abbreviated, time: .shortened)
+                    BoothMessage(text: "We’ll email you a code on \(start). Confirm by \(deadline) to keep your account and events.")
+                case .ready:
+                    BoothMessage(text: "Enter your email code by \(deadline) to keep your account and events.")
+                    Button("Verify Email", action: onConfirm)
+                        .buttonStyle(BoothButtonStyle(prominent: true, compact: true))
+                        .padding(.top, 4)
+                case .expired:
+                    BoothMessage(text: "The deadline to confirm your email was \(deadline). Sign in again to check your account.", warning: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Booth.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
     }
 }
 
@@ -361,7 +417,7 @@ struct NotificationHint: View {
 }
 
 struct NotificationSettings: View {
-    @State private var deleting = false
+    @State private var accountAction: AccountAction?
     @ObservedObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
@@ -370,6 +426,13 @@ struct NotificationSettings: View {
     var body: some View {
         NavigationStack {
             List {
+                if let pending = app.profile?.pendingConfirmation {
+                    ConfirmationNotice(pending: pending) {
+                        accountAction = .confirm(deadline: pending.deadline)
+                    }
+                    .disabled(busy)
+                    .boothRow()
+                }
                 Section("Request alerts") {
                     BoothMessage(text: "Choose a default for all events. You can change it for individual queues.").boothRow()
                     ForEach(AlertMode.allCases) { mode in
@@ -390,22 +453,28 @@ struct NotificationSettings: View {
                 Section("Account") {
                     if let profile = app.profile {
                         Label(profile.email, systemImage: "person.crop.circle").font(Booth.type(16)).boothRow()
+                        BoothMessage(text: AccountSheet.retentionNotice).boothRow()
                     }
-                    Button("Delete Account", role: .destructive) { deleting = true }
-                        .disabled(busy).boothRow()
-                        .sheet(isPresented: $deleting) {
-                            AccountSheet(app: app, action: .delete, email: app.profile?.email ?? "")
-                        }
-                    Button("Sign Out", role: .destructive) { Task { await signOut() } }
+                    Button("Sign Out") { Task { await signOut() } }
                         .frame(minHeight: 44)
                         .disabled(busy)
                         .boothRow()
+                    Button(role: .destructive) { accountAction = .delete } label: {
+                        Label("Delete Account", systemImage: "trash")
+                            .frame(minHeight: 44)
+                            .foregroundStyle(Booth.error)
+                    }
+                    .disabled(busy)
+                    .boothRow()
                     if let error { BoothMessage(text: error, warning: true).boothRow() }
                 }
             }
             .boothList()
             .navigationTitle("Settings")
             .boothSheet()
+            .sheet(item: $accountAction) { action in
+                AccountSheet(app: app, action: action, email: app.profile?.email ?? "")
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
