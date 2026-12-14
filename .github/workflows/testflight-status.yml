@@ -30,7 +30,7 @@ jobs:
           const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
           const iat = Math.floor(Date.now() / 1000);
           const header = encode({ alg: 'ES256', typ: 'JWT', kid });
-          const payload = encode({ iss, iat, exp: iat + 600, aud: 'appstoreconnect-v1', scope: ['GET /v1/builds'] });
+          const payload = encode({ iss, iat, exp: iat + 480, aud: 'appstoreconnect-v1' });
           const input = header + '.' + payload;
           const signature = sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' });
           const jwt = input + '.' + signature.toString('base64url');
@@ -40,13 +40,27 @@ jobs:
             include: 'buildBetaDetail,betaGroups', 'fields[betaGroups]': 'name,isInternalGroup',
             sort: '-uploadedDate', limit: 1
           });
-          for (let attempt = 0; attempt < 12; attempt++) {
-            if (attempt) await sleep(30000);
+          async function lookup() {
             const response = await fetch(url, {
               headers: { authorization: 'Bearer ' + jwt }, redirect: 'error', signal: AbortSignal.timeout(15000)
             });
-            if (!response.ok) throw new Error('Apple status lookup returned HTTP ' + response.status);
-            const { data, included = [] } = await response.json();
+            if (!response.ok) {
+              const problem = await response.json().catch(() => ({}));
+              const code = problem.errors?.[0]?.code ?? 'UNKNOWN';
+              console.log('Apple status lookup', response.status, /^[A-Z0-9_.]+$/.test(code) ? code : 'UNKNOWN');
+              if (response.status === 403 && url.searchParams.has('fields[betaGroups]')) {
+                // Some roles can read a build without viewing its tester groups.
+                url.searchParams.delete('fields[betaGroups]');
+                url.searchParams.set('include', 'buildBetaDetail');
+                return lookup();
+              }
+              throw new Error('Apple status lookup failed.');
+            }
+            return response.json();
+          }
+          for (let attempt = 0; attempt < 12; attempt++) {
+            if (attempt) await sleep(30000);
+            const { data, included = [] } = await lookup();
             const state = included.find(item => item.type === 'buildBetaDetails')?.attributes.internalBuildState;
             const assigned = included.some(item => item.type === 'betaGroups' &&
               item.attributes.isInternalGroup && item.attributes.name === 'Personal Testing');
@@ -54,7 +68,7 @@ jobs:
             console.log('Next Hit', build, processing ?? 'Not listed yet', state ?? 'No internal status yet');
             if (['INVALID', 'FAILED'].includes(processing)) throw new Error('Apple could not process this build.');
             if (state && state !== 'PROCESSING') {
-              console.log('Personal Testing linked:', assigned);
+              console.log('Personal Testing linked:', url.searchParams.has('fields[betaGroups]') ? assigned : 'unknown');
               break;
             }
           }
