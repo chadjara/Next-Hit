@@ -19,9 +19,19 @@ enum EventPhase: String, Codable {
 
     var label: String {
         switch self {
-        case .draft: "Ready to open"
+        case .draft: "Draft"
         case .open: "Requests open"
         case .closed: "Requests closed"
+        }
+    }
+}
+
+extension AlertMode {
+    var icon: String {
+        switch self {
+        case .off: "bell.slash"
+        case .grouped: "square.stack"
+        case .every: "bell.badge"
         }
     }
 }
@@ -40,6 +50,8 @@ struct EventSummary: Decodable, Identifiable {
     let guestURL: URL
     let alerts: AlertMode?
     let requestCount: Int
+
+    var requestLabel: String { requestCount == 1 ? "1 request" : "\(requestCount) requests" }
 }
 
 enum SongStatus: String, Codable, CaseIterable, Identifiable {
@@ -52,6 +64,24 @@ enum SongStatus: String, Codable, CaseIterable, Identifiable {
         case .next: "Play Next"
         case .played: "Played"
         case .skipped: "Skipped"
+        }
+    }
+}
+
+enum QueueFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case pending = "Waiting"
+    case next = "Next"
+    case history = "History"
+
+    var id: Self { self }
+
+    func includes(_ status: SongStatus) -> Bool {
+        switch self {
+        case .all: true
+        case .pending: status == .pending
+        case .next: status == .next
+        case .history: status == .played || status == .skipped
         }
     }
 }

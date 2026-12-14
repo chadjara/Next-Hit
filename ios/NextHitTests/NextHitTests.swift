@@ -26,6 +26,14 @@ final class NextHitTests: XCTestCase {
         XCTAssertEqual(queue.newIDs, ["C"])
     }
 
+    func testQueueFiltersPreserveOrderAndIncludeEveryStatus() {
+        let statuses: [SongStatus] = [.played, .next, .pending, .skipped, .next]
+        XCTAssertEqual(statuses.filter(QueueFilter.all.includes), statuses)
+        XCTAssertEqual(statuses.filter(QueueFilter.pending.includes), [.pending])
+        XCTAssertEqual(statuses.filter(QueueFilter.next.includes), [.next, .next])
+        XCTAssertEqual(statuses.filter(QueueFilter.history.includes), [.played, .skipped])
+    }
+
     func testAlertTapRoutesOnlyToAValidEventWhenSignedIn() {
         let event = UUID().uuidString
         XCTAssertEqual(AlertPresentation.destination(event, signedIn: true), event.lowercased())
@@ -42,3 +50,92 @@ final class NextHitTests: XCTestCase {
         XCTAssertEqual(AlertPresentation.decide(eventID: visible, visibleEventID: nil, signedIn: false), .ignore)
     }
 }
+
+#if canImport(SwiftUI) && canImport(UIKit)
+import SwiftUI
+import UIKit
+
+final class NextHitScreenTests: XCTestCase {
+    // Render the presentation views directly. No device credentials, API calls or live QR links.
+    @MainActor
+    func testSmallPhoneLayouts() async throws {
+        let updated = Date(timeIntervalSince1970: 1_812_831_264)
+        let url = try XCTUnwrap(URL(string: "https://example.test/r/0123456789abcdef0123456789abcdef"))
+        let live = EventSummary(id: "1", name: "Harper & Miles", duration: 6, state: .open,
+                                closesAt: updated.addingTimeInterval(13_500), guestURL: url, alerts: nil, requestCount: 9)
+        let draft = EventSummary(id: "2", name: "Rooftop Sessions", duration: 48, state: .draft,
+                                 closesAt: nil, guestURL: url, alerts: nil, requestCount: 0)
+        let closed = EventSummary(id: "3", name: "Summer Social", duration: 12, state: .closed,
+                                  closesAt: updated.addingTimeInterval(3_600), guestURL: url, alerts: nil, requestCount: 38)
+        let songs = [
+            Song(id: "a", title: "September", artist: "Earth, Wind & Fire", count: 5, status: .next,
+                 firstSequence: 1, lastSequence: 6, links: []),
+            Song(id: "b", title: "Levitating", artist: "Dua Lipa", count: 2, status: .pending,
+                 firstSequence: 2, lastSequence: 9, links: []),
+            Song(id: "c", title: "I Wanna Dance with Somebody", artist: "Whitney Houston", count: 1,
+                 status: .played, firstSequence: 7, lastSequence: 7, links: []),
+            Song(id: "d", title: "Get Lucky", artist: "Daft Punk", count: 1, status: .skipped,
+                 firstSequence: 8, lastSequence: 8, links: [])
+        ]
+        var contents = QueueContents()
+        contents.receive([songs[0]])
+        contents.receive(songs)
+        contents.read("c")
+        contents.read("d")
+
+        let app = AppState()
+        try await capture("sign-in", SignInScreen(app: app))
+        try await capture("events", NavigationStack {
+            EventListContent(events: [live, draft, closed], onCreate: {})
+                .navigationDestination(for: String.self) { _ in EmptyView() }
+        })
+        try await capture("draft", NavigationStack {
+            QueueContent(event: draft, contents: QueueContents(), lastUpdate: updated)
+        })
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            try await capture("create", CreateEventView(app: app, onCreated: { _ in }), size: size)
+            try await capture("share", GuestShareView(event: live), size: size)
+            try await capture("queue", NavigationStack {
+                QueueContent(event: live, contents: contents, lastUpdate: updated)
+            }, size: size)
+        }
+    }
+
+    @MainActor
+    private func capture<Content: View>(_ name: String, _ content: Content, size: DynamicTypeSize = .large) async throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("Screenshots require an iPhone window scene.")
+        }
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        // Size the child independently of the particular phone installed on the CI runner.
+        let host = UIHostingController(rootView: content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Booth.background)
+            .foregroundStyle(Booth.ink)
+            .tint(Booth.accent)
+            .environment(\.dynamicTypeSize, size))
+        host.safeAreaRegions = []
+        parent.addChild(host)
+        parent.view.addSubview(host.view)
+        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: size == .large ? 812 : 667)
+        host.didMove(toParent: parent)
+        host.view.layoutIfNeeded()
+        // Allow SwiftUI's initial tasks (including the QR renderer) to run before capturing.
+        try await Task.sleep(for: .milliseconds(400))
+        let bounds = host.view.bounds
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in
+            _ = host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(data: try XCTUnwrap(image.pngData()), uniformTypeIdentifier: "public.png")
+        attachment.name = "NextHit-\(name)\(size == .large ? "" : "-larger-text").png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

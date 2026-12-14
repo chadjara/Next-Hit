@@ -10,6 +10,7 @@ struct QueueScreen: View {
     @State private var sheet: Panel?
     @State private var confirmingClose = false
     @State private var confirmingOpen = false
+    @State private var openAfterSharing = false
     @State private var pushRevision = 0
 
     private struct RefreshTask: Hashable {
@@ -39,56 +40,53 @@ struct QueueScreen: View {
     }
 
     var body: some View {
-        List {
+        Group {
             if model.unavailable {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Event unavailable").font(Booth.type(23, relativeTo: .title2, strong: true))
-                    BoothMessage(text: "The request window may have ended.")
-                }
-                .padding(.vertical, 12)
-                .boothRow()
+                ContentUnavailableView("Event unavailable", systemImage: "calendar.badge.clock",
+                                       description: Text("The request window may have ended."))
             } else if let event = model.event {
-                eventHeader(event)
-                    .boothRow()
-                Section {
-                    ForEach(model.contents.songs) { song in
-                        songButton(song)
-                    }
-                    if model.contents.songs.isEmpty && !model.stale {
-                        BoothMessage(text: event.state == .draft ? "Open requests when you’re ready." : "No songs have been requested yet.")
-                            .padding(.vertical, 9)
-                            .boothRow()
-                    }
-                } header: {
-                    Text("Queue").foregroundStyle(Booth.muted)
-                        .font(Booth.type(15, relativeTo: .subheadline, strong: true))
-                        .textCase(nil)
+                QueueContent(event: event, contents: model.contents, lastUpdate: model.lastUpdate,
+                             stale: model.stale, failure: model.failure, saving: model.saving,
+                             onOpen: { confirmingOpen = true }, onShare: { sheet = .share },
+                             onSong: { song in
+                                 model.markRead(song.id)
+                                 sheet = .song(song.id)
+                             }, onMark: mark)
+            } else if model.stale {
+                VStack(spacing: 18) {
+                    Image(systemName: "wifi.exclamationmark").font(.largeTitle)
+                    BoothMessage(text: "Couldn’t load the queue. Check your connection.", warning: true)
+                    Button("Try Again") { Task { await model.refresh(using: app) } }
+                        .buttonStyle(BoothButtonStyle())
                 }
+                .multilineTextAlignment(.center)
+                .padding(24)
             } else {
-                if model.stale {
-                    VStack(alignment: .leading, spacing: 14) {
-                        BoothMessage(text: "Couldn’t load the queue. Check your connection.", warning: true)
-                        Button("Try Again") { Task { await model.refresh(using: app) } }
-                            .buttonStyle(BoothButtonStyle())
-                    }
-                    .boothRow()
-                } else {
-                    ProgressView("Loading queue").boothRow()
-                }
+                ProgressView("Loading queue")
             }
         }
-        .boothList()
-        .navigationTitle("Event")
-        .navigationBarTitleDisplayMode(.inline)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .boothSheet()
+        .navigationTitle("Queue")
+        .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            if model.event != nil {
+            if let event = model.event {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        sheet = .alerts
+                    Menu {
+                        Button("Event Alerts", systemImage: "bell") { sheet = .alerts }
+                        Button("Guest Link & QR", systemImage: "qrcode") { sheet = .share }
+                        if event.state == .open {
+                            Divider()
+                            Button("Close Requests", systemImage: "lock", role: .destructive) {
+                                confirmingClose = true
+                            }
+                        }
                     } label: {
-                        Image(systemName: "bell").frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: "ellipsis.circle")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
-                    .accessibilityLabel("Event alerts")
+                    .disabled(model.saving)
+                    .accessibilityLabel("Event options")
                 }
             }
         }
@@ -134,13 +132,21 @@ struct QueueScreen: View {
             }
         } message: {
             if let cutoff = model.event?.closesAt {
-                Text("You can manage this queue until \(cutoff.cutoffLabel).")
+                Text("Guests won’t be able to send more songs. You can’t reopen requests, but you can manage the queue until \(cutoff.cutoffLabel).")
             }
         }
-        .sheet(item: $sheet) { item in
+        .sheet(item: $sheet, onDismiss: {
+            if openAfterSharing && model.event?.state == .draft { confirmingOpen = true }
+            openAfterSharing = false
+        }) { item in
             switch item {
             case .share:
-                if let event = model.event { GuestShareView(event: event) }
+                if let event = model.event {
+                    GuestShareView(event: event, onOpenRequests: {
+                        openAfterSharing = true
+                        sheet = nil
+                    })
+                }
             case .alerts:
                 if model.event != nil { eventAlertSheet }
             case .song(let id):
@@ -152,79 +158,6 @@ struct QueueScreen: View {
                 }
             }
         }
-    }
-
-    private func eventHeader(_ event: EventSummary) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text(event.name)
-                .font(Booth.type(28, relativeTo: .title, strong: true))
-                .accessibilityAddTraits(.isHeader)
-            Text(event.state.label)
-                .font(Booth.type(15, relativeTo: .subheadline, strong: true))
-                .foregroundStyle(event.state == .open ? Booth.accent : Booth.muted)
-            if let cutoff = event.closesAt {
-                BoothMessage(text: "\(event.state == .open ? "Closes" : "Queue available until") \(cutoff.cutoffLabel)")
-            } else {
-                BoothMessage(text: "\(event.duration)-hour request window")
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 10) {
-                    Button("Guest Link & QR") { sheet = .share }
-                        .buttonStyle(BoothButtonStyle())
-                        .fixedSize(horizontal: true, vertical: false)
-                    if event.state != .closed { requestControl(event).fixedSize(horizontal: true, vertical: false) }
-                }
-                VStack(spacing: 10) {
-                    Button("Guest Link & QR") { sheet = .share }
-                        .buttonStyle(BoothButtonStyle())
-                    if event.state != .closed { requestControl(event) }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(event.requestCount) \(event.requestCount == 1 ? "request" : "requests")")
-                    .font(Booth.type(16, strong: true))
-                if let lastUpdate = model.lastUpdate {
-                    BoothMessage(text: "Updated \(lastUpdate.formatted(.dateTime.hour().minute().second()))")
-                }
-                if model.stale {
-                    BoothMessage(text: "Offline or out of date. Showing your last update.", warning: true)
-                }
-                if let failure = model.failure {
-                    BoothMessage(text: failure, warning: true)
-                }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 13)
-    }
-
-    private func requestControl(_ event: EventSummary) -> some View {
-        Button(event.state == .draft ? "Open Requests" : "Close Requests") {
-            if event.state == .draft { confirmingOpen = true }
-            else { confirmingClose = true }
-        }
-        .buttonStyle(BoothButtonStyle(prominent: event.state == .draft))
-        .disabled(model.saving)
-    }
-
-    private func songButton(_ song: Song) -> some View {
-        Button {
-            model.markRead(song.id)
-            sheet = .song(song.id)
-        } label: {
-            QueueRow(song: song, isNew: model.contents.newIDs.contains(song.id))
-        }
-        .buttonStyle(.plain)
-        .boothRow()
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Played", systemImage: "checkmark") { mark(song, status: .played) }.tint(Booth.field)
-            Button("Play Next", systemImage: "forward.end") { mark(song, status: .next) }.tint(Booth.accentInk)
-        }
-        .accessibilityAction(named: Text("Play Next")) { mark(song, status: .next) }
-        .accessibilityAction(named: Text("Mark Played")) { mark(song, status: .played) }
-        .accessibilityAction(named: Text("Skip")) { mark(song, status: .skipped) }
     }
 
     private func mark(_ song: Song, status: SongStatus) {
@@ -244,14 +177,15 @@ struct QueueScreen: View {
                 Button {
                     updateOverride(nil)
                 } label: {
-                    selectionRow("Use DJ Default", selected: selection == nil)
+                    ChoiceRow(title: "Use Default", icon: "slider.horizontal.3", selected: selection == nil,
+                              detail: app.profile?.alerts.label)
                 }
                 .boothRow()
                 ForEach(AlertMode.allCases) { mode in
                     Button {
                         updateOverride(mode)
                     } label: {
-                        selectionRow(mode.label, selected: mode == selection)
+                        ChoiceRow(title: mode.label, icon: mode.icon, selected: mode == selection)
                     }
                     .boothRow()
                 }
@@ -266,7 +200,7 @@ struct QueueScreen: View {
             .disabled(model.saving)
             .boothList()
             .navigationTitle("Event Alerts")
-            .navigationBarTitleDisplayMode(.inline)
+            .boothSheet()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } }
             }
@@ -283,17 +217,6 @@ struct QueueScreen: View {
                 return event
             }
         }
-    }
-
-    private func selectionRow(_ text: String, selected: Bool) -> some View {
-        HStack(spacing: 12) {
-            Text(text).font(Booth.type(17))
-            Spacer()
-            if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
-        }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func clearVisibleEvent() {
@@ -314,43 +237,264 @@ struct QueueScreen: View {
     }
 }
 
+struct QueueContent: View {
+    let event: EventSummary
+    let contents: QueueContents
+    let lastUpdate: Date?
+    var stale = false
+    var failure: String?
+    var saving = false
+    var onOpen: () -> Void = {}
+    var onShare: () -> Void = {}
+    var onSong: (Song) -> Void = { _ in }
+    var onMark: (Song, SongStatus) -> Void = { _, _ in }
+    @State private var filter = QueueFilter.all
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        List {
+            header
+                .listRowSeparator(.hidden)
+                .boothRow()
+            if event.state != .draft {
+                Section {
+                    let songs = contents.songs.filter { filter.includes($0.status) }
+                    ForEach(songs) { song in songButton(song) }
+                    if songs.isEmpty && !stale {
+                        emptyState
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 32)
+                            .listRowSeparator(.hidden)
+                            .boothRow()
+                    }
+                } header: {
+                    queueBar
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+        }
+        .boothList()
+        .navigationTitle("Queue")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if stale || failure != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    if stale { BoothMessage(text: "Offline or out of date. Pull down to retry.", warning: true) }
+                    if let failure { BoothMessage(text: failure, warning: true) }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Booth.field)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if event.state == .draft {
+                EventStatus(phase: .draft)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { EventStatus(phase: event.state); Spacer(minLength: 10); guestCodeButton }
+                    VStack(alignment: .leading, spacing: 10) { EventStatus(phase: event.state); guestCodeButton }
+                }
+            }
+            Text(event.name)
+                .font(Booth.type(26, relativeTo: .title, strong: true))
+                .tracking(-0.7)
+                .accessibilityAddTraits(.isHeader)
+            if event.state == .draft {
+                BoothMessage(text: "Guests can scan the code now, but they can’t send songs yet. Open requests to start the \(event.duration)-hour timer.")
+                Button(action: onOpen) {
+                    Label("Open Requests", systemImage: "lock.open")
+                }
+                .buttonStyle(BoothButtonStyle(prominent: true))
+                .padding(.top, 14)
+                Button(action: onShare) {
+                    Label("Guest Link & QR", systemImage: "qrcode")
+                }
+                .buttonStyle(BoothButtonStyle())
+            } else if let cutoff = event.closesAt {
+                Label("\(event.state == .open ? "Closes" : "Queue available until") \(cutoff.cutoffLabel)", systemImage: "clock")
+                    .font(Booth.type(14, relativeTo: .subheadline).monospacedDigit())
+                    .foregroundStyle(Booth.muted)
+            }
+        }
+        .disabled(saving)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, event.state == .draft ? 24 : 8)
+        .padding(.bottom, 12)
+    }
+
+    private var guestCodeButton: some View {
+        Button(action: onShare) { Label("Guest QR", systemImage: "qrcode") }
+            .buttonStyle(BoothButtonStyle(compact: true))
+            .accessibilityLabel("Guest link and QR code")
+    }
+
+    private var queueBar: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack { summary; Spacer(minLength: 10); updated }
+                VStack(alignment: .leading, spacing: 4) { summary; updated }
+            }
+            if !contents.songs.isEmpty {
+                if size >= .xxLarge {
+                    Menu {
+                        Picker("Show songs", selection: $filter) {
+                            ForEach(QueueFilter.allCases) { item in Text(item.rawValue).tag(item) }
+                        }
+                    } label: {
+                        Label(filter.rawValue, systemImage: "line.3.horizontal.decrease.circle")
+                            .font(Booth.type(16, strong: true))
+                            .foregroundStyle(Booth.accent)
+                            .frame(minHeight: 44)
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(QueueFilter.allCases) { item in
+                            Button { filter = item } label: {
+                                Text(item.rawValue)
+                                    .font(Booth.type(14, relativeTo: .subheadline, strong: true))
+                                    .foregroundStyle(filter == item ? Booth.accent : Booth.muted)
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                                    .contentShape(Rectangle())
+                                    .overlay(alignment: .bottom) {
+                                        if filter == item { Capsule().fill(Booth.accent).frame(height: 3) }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(filter == item ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, contents.songs.isEmpty ? 12 : 0)
+        .background(Booth.background)
+        .overlay(alignment: .bottom) { Rectangle().fill(Booth.line).frame(height: 0.5) }
+    }
+
+    private var summary: some View {
+        Text(event.requestLabel)
+            .font(Booth.type(15, relativeTo: .subheadline, strong: true).monospacedDigit())
+            .foregroundStyle(Booth.ink)
+    }
+
+    @ViewBuilder private var updated: some View {
+        if let lastUpdate {
+            Text("Updated \(lastUpdate.formatted(.dateTime.hour().minute().second()))")
+                .font(Booth.type(13, relativeTo: .footnote).monospacedDigit())
+                .foregroundStyle(Booth.muted)
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if contents.songs.isEmpty {
+            VStack(spacing: 12) {
+                Vinyl(diameter: 104).padding(.bottom, 8)
+                Text(event.state == .open ? "Ready for requests" : "No songs requested")
+                    .font(Booth.type(19, relativeTo: .headline, strong: true))
+                if event.state == .open {
+                    BoothMessage(text: "Share your QR code with guests. New songs will appear here automatically.")
+                        .frame(maxWidth: 280)
+                    Button(action: onShare) {
+                        Label("Share Guest Link", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(BoothButtonStyle(prominent: true, compact: true))
+                    .padding(.top, 6)
+                }
+            }
+            .multilineTextAlignment(.center)
+        } else {
+            switch filter {
+            case .all: EmptyView()
+            case .pending: BoothMessage(text: "No songs waiting.")
+            case .next: BoothMessage(text: "Mark a song Play Next to see it here.")
+            case .history: BoothMessage(text: "Played and skipped songs will appear here.")
+            }
+        }
+    }
+
+    private func songButton(_ song: Song) -> some View {
+        Button { onSong(song) } label: {
+            QueueRow(song: song, isNew: contents.newIDs.contains(song.id))
+        }
+        .buttonStyle(.plain)
+        .boothRow()
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Played", systemImage: "checkmark") { onMark(song, .played) }.tint(Booth.raised)
+            Button("Play Next", systemImage: "forward.end") { onMark(song, .next) }.tint(Booth.accentInk)
+        }
+        .accessibilityAction(named: Text("Play Next")) { onMark(song, .next) }
+        .accessibilityAction(named: Text("Mark Played")) { onMark(song, .played) }
+        .accessibilityAction(named: Text("Skip")) { onMark(song, .skipped) }
+        .disabled(saving)
+    }
+}
+
+private extension SongStatus {
+    var icon: String {
+        switch self {
+        case .pending: "clock"
+        case .next: "forward.end.fill"
+        case .played: "checkmark.circle"
+        case .skipped: "minus.circle"
+        }
+    }
+}
+
 struct QueueRow: View {
     let song: Song
     let isNew: Bool
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         layout {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(song.displayTitle)
                     .font(Booth.type(18, relativeTo: .headline, strong: true))
+                    .tracking(-0.3)
                     .foregroundStyle(Booth.ink)
-                    .lineLimit(size.isAccessibilitySize ? 3 : 2, reservesSpace: true)
-                Text(song.artist ?? "Artist unavailable")
-                    .font(Booth.type(14, relativeTo: .subheadline))
-                    .foregroundStyle(Booth.muted)
-                    .lineLimit(size.isAccessibilitySize ? 2 : 1, reservesSpace: true)
-                HStack(spacing: 8) {
-                    Text(song.status.label)
+                    .lineLimit(size.isAccessibilitySize ? 4 : 2)
+                if let artist = song.artist {
+                    Text(artist)
+                        .font(Booth.type(15, relativeTo: .subheadline))
+                        .foregroundStyle(Booth.muted)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                }
+                HStack(spacing: 10) {
+                    Label(song.status.label, systemImage: song.status.icon)
+                        .labelStyle(.titleAndIcon)
                         .foregroundStyle(song.status == .next ? Booth.accent : Booth.muted)
+                    if !song.links.isEmpty { Image(systemName: "link").foregroundStyle(Booth.muted) }
                     if !size.isAccessibilitySize { newBadge }
                 }
                 .font(Booth.type(13, relativeTo: .footnote, strong: song.status == .next))
+                .padding(.top, 3)
             }
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 7) {
+            HStack(spacing: 12) {
                 Text("×\(song.count)")
-                    .font(Booth.type(16, strong: true).monospacedDigit())
-                    .foregroundStyle(Booth.ink)
+                    .font(Booth.type(15, relativeTo: .subheadline, strong: true).monospacedDigit())
+                    .foregroundStyle(song.count > 1 ? Booth.accent : Booth.muted)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 50, minHeight: 34)
+                    .background(song.count > 1 ? Booth.accent.opacity(0.10) : Booth.field,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .fixedSize()
                 if size.isAccessibilitySize { newBadge }
                 Image(systemName: "ellipsis").foregroundStyle(Booth.muted)
-                    .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 9)
-        .frame(minHeight: 49, alignment: .leading)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(song.displayTitle), \(song.artist ?? "artist unavailable"), \(song.count) \(song.count == 1 ? "request" : "requests"), \(song.status.label)\(isNew ? ", new activity" : "")")
@@ -359,7 +503,10 @@ struct QueueRow: View {
     private var newBadge: some View {
         Text("New")
             .font(Booth.type(12, relativeTo: .caption, strong: true))
-            .foregroundStyle(Booth.accent)
+            .foregroundStyle(Booth.accentInk)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Booth.accent, in: Capsule())
             .opacity(isNew ? 1 : 0)
             .accessibilityHidden(true)
     }
@@ -373,17 +520,35 @@ struct SongActions: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(song.displayTitle)
                         .font(Booth.type(22, relativeTo: .title2, strong: true))
+                        .accessibilityAddTraits(.isHeader)
+                    if let artist = song.artist { BoothMessage(text: artist) }
+                    Text(song.count == 1 ? "1 request" : "\(song.count) requests")
+                        .foregroundStyle(Booth.accent)
+                        .font(Booth.type(14, relativeTo: .footnote, strong: true))
+                        .padding(.top, 5)
+                }
+                .padding(.vertical, 12)
+                .boothRow()
+                Section("Queue status") {
+                    ForEach([SongStatus.next, .played, .skipped, .pending]) { status in
+                        Button {
+                            if status == song.status { dismiss() }
+                            else { onStatus(status) }
+                        } label: {
+                            ChoiceRow(title: status.label, icon: status.icon, selected: status == song.status)
+                        }
                         .boothRow()
-                    if let artist = song.artist { BoothMessage(text: artist).boothRow() }
+                    }
                 }
                 if !song.links.isEmpty {
                     Section("Original links") {
-                        ForEach(Array(song.links.enumerated()), id: \.element.id) { index, link in
+                        ForEach(Array(song.links.enumerated()), id: \.offset) { index, link in
                             Link(destination: link.url) {
-                                Label(song.links.count == 1 ? "Open in \(link.service)" : "\(link.service) · Link \(index + 1)", systemImage: "arrow.up.right.square")
+                                Label(song.links.count == 1 ? "Open in \(link.service)" : "\(link.service) · Link \(index + 1)",
+                                      systemImage: "arrow.up.right.square")
                                     .font(Booth.type(16))
                                     .frame(minHeight: 44, alignment: .leading)
                             }
@@ -392,30 +557,14 @@ struct SongActions: View {
                         }
                     }
                 }
-                Section("Status") {
-                    ForEach(SongStatus.allCases) { status in
-                        Button {
-                            onStatus(status)
-                        } label: {
-                            HStack {
-                                Text(status.label).font(Booth.type(17))
-                                Spacer()
-                                if song.status == status { Image(systemName: "checkmark").accessibilityHidden(true) }
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityAddTraits(song.status == status ? .isSelected : [])
-                        .boothRow()
-                    }
-                }
             }
             .boothList()
+            .boothSheet()
             .navigationTitle("Song Actions")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .presentationDragIndicator(.visible)
     }
 }

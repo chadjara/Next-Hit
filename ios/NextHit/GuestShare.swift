@@ -5,7 +5,9 @@ import UIKit
 
 struct GuestShareView: View {
     let event: EventSummary
+    var onOpenRequests: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var copied = false
     @State private var qr: UIImage?
     @State private var pdf: URL?
@@ -14,51 +16,93 @@ struct GuestShareView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(event.name)
-                        .font(Booth.type(24, relativeTo: .title2, strong: true))
-                        .accessibilityAddTraits(.isHeader)
-                    if event.state == .draft {
-                        BoothMessage(text: "You can share this now. Guests can send songs once you open requests.")
-                    } else if event.state == .closed {
-                        BoothMessage(text: "This code opens the closed request page.")
+                VStack(spacing: 22) {
+                    VStack(spacing: 10) {
+                        EventStatus(phase: event.state)
+                        Text(event.name)
+                            .font(Booth.type(24, relativeTo: .title2, strong: true))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                        BoothMessage(text: instructions)
+                        if event.state == .draft, let onOpenRequests {
+                            Button("Open Requests", action: onOpenRequests)
+                                .buttonStyle(BoothButtonStyle(prominent: true))
+                                .padding(.top, 4)
+                        }
                     }
+                    .multilineTextAlignment(.center)
+
                     if let qr {
                         Image(uiImage: qr)
                             .resizable()
                             .interpolation(.none)
                             .scaledToFit()
-                            .padding(14)
-                            .frame(maxWidth: 240)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 7))
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: 280)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .accessibilityLabel("Guest QR code for \(event.name)")
                     }
-                    Button(copied ? "Guest Link Copied" : "Copy Guest Link") {
-                        UIPasteboard.general.url = event.guestURL
-                        copied = true
-                    }
-                    .buttonStyle(BoothButtonStyle())
-                    ShareLink(item: event.guestURL) { Text("Share Guest Link") }
-                        .buttonStyle(BoothButtonStyle())
-                    if let pdf {
-                        ShareLink(item: pdf, preview: SharePreview("Guest QR code for \(event.name)")) {
-                            Text("Share Printable QR PDF")
-                        }
-                        .buttonStyle(BoothButtonStyle(prominent: true))
-                    }
                     if let error { BoothMessage(text: error, warning: true) }
+
+                    VStack(spacing: 10) {
+                        if let pdf {
+                            ShareLink(item: pdf, preview: SharePreview("Guest QR code for \(event.name)")) {
+                                Label("Share Printable PDF", systemImage: "doc.richtext")
+                            }
+                            .buttonStyle(BoothButtonStyle(prominent: event.state == .open))
+                        }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) { linkButtons }
+                            VStack(spacing: 10) { linkButtons }
+                        }
+                    }
                 }
+                .frame(maxWidth: 420)
                 .padding(20)
+                .frame(maxWidth: .infinity)
             }
             .background(Booth.background.ignoresSafeArea())
             .navigationTitle("Guest Link & QR")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if typeSize < .xxLarge {
+                    ToolbarItem(placement: .principal) { BoothBrand() }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .task { prepare() }
+            .task(id: copied) {
+                guard copied else { return }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                copied = false
+            }
         }
+    }
+
+    private var instructions: String {
+        switch event.state {
+        case .draft:
+            "Guests can scan now. Tap Open Requests to let them send songs for \(event.duration) hours."
+        case .open:
+            "Scan to request a song."
+        case .closed:
+            "Guests who scan this code will see that requests are closed."
+        }
+    }
+
+    @ViewBuilder
+    private var linkButtons: some View {
+        Button {
+            UIPasteboard.general.url = event.guestURL
+            copied = true
+            UIAccessibility.post(notification: .announcement, argument: "Guest link copied")
+        } label: {
+            Label(copied ? "Copied" : "Copy Link", systemImage: copied ? "checkmark" : "link")
+        }
+        .buttonStyle(BoothButtonStyle())
+        ShareLink(item: event.guestURL) {
+            Label("Share Link", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(BoothButtonStyle())
     }
 
     private func prepare() {
@@ -82,7 +126,10 @@ enum GuestQR {
         filter.message = Data(url.absoluteString.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        let enlarged = output.transformed(by: CGAffineTransform(scaleX: 16, y: 16))
+        // Add four modules of clear space before scaling so the screen and print share the same margin.
+        let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+            .cropped(to: output.extent.insetBy(dx: -4, dy: -4))
+        let enlarged = output.composited(over: white).transformed(by: CGAffineTransform(scaleX: 16, y: 16))
         let context = CIContext(options: [.useSoftwareRenderer: true])
         guard let graphics = context.createCGImage(enlarged, from: enlarged.extent) else { return nil }
         return UIImage(cgImage: graphics)
@@ -92,33 +139,62 @@ enum GuestQR {
         let folder = FileManager.default.temporaryDirectory.appending(path: "NextHitPrint", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "Next-Hit-\(event.id).pdf")
-        let page = CGRect(x: 0, y: 0, width: 595, height: 792)
-        let titleFont = UIFont(name: "Futura-Bold", size: 30) ?? .boldSystemFont(ofSize: 30)
-        let bodyFont = UIFont(name: "Futura-Medium", size: 17) ?? .systemFont(ofSize: 17)
+        let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         try UIGraphicsPDFRenderer(bounds: page).writePDF(to: file) { context in
             context.beginPage()
             UIColor.white.setFill()
             context.cgContext.fill(page)
-            draw("Next Hit", font: bodyFont, at: CGRect(x: 48, y: 64, width: 499, height: 28))
-            draw(event.name, font: titleFont, at: CGRect(x: 48, y: 111, width: 499, height: 105))
-            draw("Scan to request a song", font: bodyFont, at: CGRect(x: 48, y: 220, width: 499, height: 28))
+            drawBrand(center: CGPoint(x: page.midX, y: 63))
+
+            draw("Request a song", font: font(44, bold: true), in: CGRect(x: 36, y: 104, width: 540, height: 66))
+            draw(event.name, font: font(24), in: CGRect(x: 48, y: 170, width: 516, height: 82))
             context.cgContext.interpolationQuality = .none
-            image.draw(in: CGRect(x: 157, y: 273, width: 281, height: 281))
-            draw(event.guestURL.absoluteString, font: .monospacedSystemFont(ofSize: 10, weight: .regular),
-                 at: CGRect(x: 48, y: 598, width: 499, height: 80))
+            image.draw(in: CGRect(x: 105, y: 252, width: 402, height: 402))
+
+            draw("Scan with your camera", font: font(20, bold: true),
+                 in: CGRect(x: 48, y: 654, width: 516, height: 36))
+            let address = CGRect(x: 42, y: 696, width: 528, height: 48)
+            draw(event.guestURL.absoluteString, font: .monospacedSystemFont(ofSize: 12, weight: .medium), in: address)
+            context.setURL(event.guestURL, for: address)
         }
         return file
     }
 
-    private static func draw(_ text: String, font: UIFont, at rect: CGRect) {
+    private static func font(_ size: CGFloat, bold: Bool = false) -> UIFont {
+        UIFont(name: bold ? "Futura-Bold" : "Futura-Medium", size: size)
+            ?? .systemFont(ofSize: size, weight: bold ? .bold : .medium)
+    }
+
+    private static func drawBrand(center: CGPoint) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font(20, bold: true), .foregroundColor: UIColor.black]
+        let brand = "Next Hit" as NSString
+        let size = brand.size(withAttributes: attributes)
+        let x = center.x - (size.width + 44) / 2
+        UIColor(Booth.accent).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x, y: center.y - 17, width: 34, height: 34), cornerRadius: 8).fill()
+        UIColor.black.setFill()
+        let heights: [CGFloat] = [10, 17, 12]
+        for (index, height) in heights.enumerated() {
+            let bar = CGRect(x: x + 9.5 + CGFloat(index) * 6, y: center.y - height / 2, width: 3, height: height)
+            UIBezierPath(roundedRect: bar, cornerRadius: 1.5).fill()
+        }
+        brand.draw(at: CGPoint(x: x + 44, y: center.y - size.height / 2), withAttributes: attributes)
+    }
+
+    private static func draw(_ text: String, font: UIFont, in rect: CGRect) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineBreakMode = .byCharWrapping
-        (text as NSString).draw(
-            with: rect,
-            options: [.usesLineFragmentOrigin],
-            attributes: [.font: font, .foregroundColor: UIColor.black, .paragraphStyle: paragraph],
-            context: nil
-        )
+        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let limit = CGSize(width: rect.width, height: .greatestFiniteMagnitude)
+        // Long event names may span several lines. Fit them above the QR without clipping.
+        for size in stride(from: font.pointSize, through: 9, by: -1) {
+            let string = NSAttributedString(string: text, attributes: [
+                .font: font.withSize(size), .foregroundColor: UIColor.black, .paragraphStyle: paragraph
+            ])
+            let height = ceil(string.boundingRect(with: limit, options: options, context: nil).height)
+            guard height <= rect.height else { continue }
+            string.draw(with: rect.insetBy(dx: 0, dy: (rect.height - height) / 2), options: options, context: nil)
+            break
+        }
     }
 }

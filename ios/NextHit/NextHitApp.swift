@@ -11,7 +11,10 @@ struct NextHitApp: App {
         WindowGroup {
             Group {
                 if app.starting {
-                    ProgressView("Connecting to Next Hit")
+                    VStack(spacing: 28) {
+                        BoothBrand()
+                        ProgressView().accessibilityLabel("Connecting to Next Hit")
+                    }
                 } else if let restoreError = app.restoreError {
                     VStack(alignment: .leading, spacing: 20) {
                         BoothBrand()
@@ -63,56 +66,115 @@ struct SignInScreen: View {
     @State private var error: String?
     @FocusState private var focus: Field?
 
+    @State private var showingPassword = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     private enum Field { case email, key }
+
+    private var ready: Bool {
+        !busy && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 BoothBrand()
-                    .padding(.bottom, 12)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("DJ sign-in")
-                        .font(Booth.type(32, relativeTo: .largeTitle, strong: true))
+                    .padding(.vertical, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(alignment: .trailing) {
+                        if typeSize < .xxLarge {
+                            Vinyl(diameter: 162)
+                                .offset(x: 46, y: 15)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .clipped()
+                    .overlay(alignment: .bottom) { Rectangle().fill(Booth.line).frame(height: 1) }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("DJ sign in")
+                        .font(Booth.type(30, relativeTo: .largeTitle, strong: true))
+                        .tracking(-0.8)
                         .accessibilityAddTraits(.isHeader)
-                    BoothMessage(text: "Use the email and access key from your pilot invitation.")
+                    BoothMessage(text: "Sign in to manage events and song requests.")
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Email address").font(Booth.type(16, strong: true))
-                    TextField("Email address", text: $email, prompt: Text("dj@example.com").foregroundStyle(Booth.muted))
-                        .keyboardType(.emailAddress)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .email)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .key }
-                        .modifier(BoothField())
+                .padding(.top, 8)
+                VStack(alignment: .leading, spacing: 9) {
+                    FieldLabel("Email address")
+                    HStack(spacing: 12) {
+                        fieldIcon("envelope")
+                        TextField("Email address", text: $email, prompt: Text("dj@example.com").foregroundStyle(Booth.muted))
+                            .keyboardType(.emailAddress)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .email)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .key }
+                    }
+                    .modifier(BoothField(focused: focus == .email))
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Pilot access key").font(Booth.type(16, strong: true))
-                    SecureField("Pilot access key", text: $key)
+                VStack(alignment: .leading, spacing: 9) {
+                    FieldLabel("Password")
+                    HStack(spacing: 12) {
+                        fieldIcon("lock")
+                        Group {
+                            if showingPassword { TextField("Password", text: $key) }
+                            else { SecureField("Password", text: $key) }
+                        }
                         .textContentType(.password)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focus, equals: .key)
+                        .submitLabel(.go)
                         .onSubmit(signIn)
-                        .modifier(BoothField())
+                        Button {
+                            showingPassword.toggle()
+                            focus = .key
+                        } label: {
+                            Image(systemName: showingPassword ? "eye.slash" : "eye")
+                                .foregroundStyle(Booth.muted)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .padding(.trailing, -10)
+                        .accessibilityLabel(showingPassword ? "Hide password" : "Show password")
+                    }
+                    .modifier(BoothField(focused: focus == .key))
                 }
                 if let error { BoothMessage(text: error, warning: true) }
-                Button(busy ? "Signing In…" : "Sign In", action: signIn)
-                    .buttonStyle(BoothButtonStyle(prominent: true))
-                    .disabled(busy || email.isEmpty || key.isEmpty)
+                Button(action: signIn) {
+                    if busy { ProgressView().tint(Booth.accentInk).accessibilityLabel("Signing in") }
+                    else {
+                        HStack(spacing: 10) {
+                            Text("Sign In")
+                            Image(systemName: "arrow.right").accessibilityHidden(true)
+                        }
+                    }
+                }
+                .buttonStyle(BoothButtonStyle(prominent: true))
+                .disabled(!ready)
+                .padding(.top, 6)
             }
             .frame(maxWidth: 440)
             .padding(.horizontal, 24)
-            .padding(.vertical, 44)
+            .padding(.vertical, 30)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { showingPassword = false }
+        }
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func fieldIcon(_ name: String) -> some View {
+        Image(systemName: name).foregroundStyle(Booth.muted)
+            .frame(width: 20).accessibilityHidden(true)
     }
 
     private func signIn() {
-        guard !busy, !email.isEmpty, !key.isEmpty else { return }
+        guard ready else { return }
         busy = true
         error = nil
         focus = nil
@@ -121,6 +183,9 @@ struct SignInScreen: View {
             do {
                 try await app.signIn(email: email, key: key)
                 key = ""
+            } catch let issue as APIError where issue.status == 401 {
+                self.error = "Check your email address and password."
+                focus = .key
             } catch {
                 self.error = (error as? APIError)?.message ?? "Couldn’t sign in. Check your connection and try again."
             }

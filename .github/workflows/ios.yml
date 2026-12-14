@@ -36,3 +36,19 @@ jobs:
             -destination "platform=iOS Simulator,id=$device" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/NextHit.xcresult" \
             CODE_SIGNING_ALLOWED=NO
+      - name: Export simulator screenshots
+        if: always()
+        continue-on-error: true
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/NextHit.xcresult" \
+            --output-path "$RUNNER_TEMP/NextHitScreens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: NextHit-screens
+          path: |
+            ${{ runner.temp }}/NextHitScreens/*.png
+            ${{ runner.temp }}/NextHitScreens/manifest.json
+          if-no-files-found: warn
+          retention-days: 7
