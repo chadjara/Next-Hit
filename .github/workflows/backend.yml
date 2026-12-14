@@ -31,3 +31,37 @@ jobs:
           AUTH_PEPPER: ${{ secrets.NEXT_HIT_AUTH_PEPPER }}
           WRANGLER_SEND_METRICS: 'false'
         run: bash scripts/deploy.sh
+
+  account-readiness:
+    if: github.ref == 'refs/heads/codex/dj-accounts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check account bindings on the live Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
+          const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/next-hit-pilot/settings';
+          const response = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' });
+          if (!response.ok) throw Error('Cloudflare settings check returned ' + response.status);
+          const { result } = await response.json();
+          for (const name of ['ACCOUNT_FROM','RESEND_API_KEY','APPLE_TEAM_ID','APPLE_KEY_ID','APPLE_PRIVATE_KEY']) {
+            console.log('Worker binding', name, result.bindings.some(b => b.name === name) ? 'present' : 'missing');
+          }
+          JS
+      - name: Check distribution profile entitlement
+        if: always()
+        env:
+          PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, plistlib, subprocess
+          profile = base64.b64decode(os.environ['PROFILE'])
+          data = subprocess.run(['openssl','smime','-inform','der','-verify','-noverify'], input=profile, capture_output=True, check=True).stdout
+          entitlements = plistlib.loads(data)['Entitlements']
+          assert entitlements['application-identifier'].endswith('.com.cjaratech.nexthit')
+          print('Apple sign-in entitlement', 'present' if 'Default' in entitlements.get('com.apple.developer.applesignin', []) else 'missing')
+          PY
