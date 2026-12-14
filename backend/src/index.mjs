@@ -43,7 +43,7 @@ async function guestAPI(store, request, env, ctx, code) {
   if (result.eventID && pushEnabled(env)) {
     ctx.waitUntil(queueAlert(env, result.eventID, store.now).catch(() => console.warn("Could not queue a request alert")));
   }
-  return json({ saved: result.saved }, 201);
+  return json({ saved: result.saved, title: result.title, artist: result.artist }, 201);
 }
 
 async function djAPI(store, request, route) {

@@ -1,11 +1,12 @@
 # Next Hit
 
-Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It uses no streaming APIs or audio playback.
+Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It reads public song metadata without playing audio.
 
 ## Running an event
 
 - Sign in with your DJ email and password. Existing access keys still work in the Password field.
 - For a live set, tap **New Event**, choose a request window and tap **Create & Open Requests**. For advance printing, use **Save as Draft**. Guests can scan the same code before and after you tap **Open Requests**. A draft has no running timer.
+- Link requests are saved before looking up the title and artist. The Worker checks public provider metadata for up to three seconds. Guest-entered details take priority. If a service blocks the lookup or omits credits, the DJ can still open the original link.
 - Share **Guest QR** from the queue. Guests can type a song title and optional artist, or switch to **Paste a link**. If they scanned early, they can tap **Check again** or return to the tab after requests open.
 - **All** keeps songs in arrival order. **Waiting** shows pending songs, **Next** shows songs marked Play Next, and **History** shows played and skipped songs. Tap a row for its original links and status actions, or swipe for shortcuts.
 - Use the queue’s **…** menu for alerts or **Close Requests**. Closing early is permanent. The queue remains available to the DJ until the original cutoff.

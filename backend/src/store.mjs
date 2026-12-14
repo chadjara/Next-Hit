@@ -1,3 +1,4 @@
+import { songDetails } from "./metadata.mjs";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
 
@@ -51,7 +52,7 @@ const writeRequest = `
     AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?7 AND r.created_at > ?13) < ?14
     AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?7 AND r.created_at > ?13) < 30
   ON CONFLICT (event_id, submission_id) DO NOTHING
-  RETURNING event_id
+  RETURNING event_id, song_id
 `;
 
 const snapshot = `
@@ -253,12 +254,37 @@ export class Store {
       crypto.randomUUID(), fields.trackKey, fields.matchKey, fields.provider, fields.submissionId,
       now, ip, fields.title, fields.artist, fields.url, code, this.cap, now - minute, this.rate
     ).first();
-    if (result) return { saved: true, eventID: result.event_id };
+    if (result) {
+      let { title, artist } = fields;
+      // Only accepted submissions can trigger outbound requests.
+      if (fields.url && (!title || !artist)) {
+        const details = await songDetails(fields);
+        title ??= details.title;
+        artist ??= details.artist;
+        if (title || artist) {
+          title ??= null;
+          artist ??= null;
+          const { matchKey } = guestFields({ ...body, title, artist });
+          try {
+            await this.db.batch([
+              this.query("UPDATE requests SET title=?, artist=?, match_key=? WHERE event_id=? AND submission_id=?",
+                title, artist, matchKey, result.event_id, fields.submissionId),
+              this.query(`UPDATE songs SET title=COALESCE(title, ?), artist=COALESCE(artist, ?), match_key=?
+                WHERE id=? AND match_key IS NULL AND (title IS NULL OR title=?) AND (artist IS NULL OR artist=?)`,
+                title, artist, matchKey, result.song_id, title, artist)
+            ]);
+          } catch {
+            console.warn("Could not save song details");
+          }
+        }
+      }
+      return { saved: true, eventID: result.event_id, title, artist };
+    }
     const event = await this.query("SELECT id, expires_at, closed_at, request_count FROM events WHERE guest_token = ?", code).first();
     const state = eventState(event, this.now);
     if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
-    const replay = await this.query("SELECT 1 FROM requests WHERE event_id = ? AND submission_id = ?", event.id, fields.submissionId).first();
-    if (replay) return { saved: true, eventID: null };
+    const replay = await this.query("SELECT title, artist FROM requests WHERE event_id = ? AND submission_id = ?", event.id, fields.submissionId).first();
+    if (replay) return { saved: true, eventID: null, ...replay };
     if (event.request_count >= this.cap) {
       throw new APIError(503, "capacity", "This event’s request limit has been reached. Please try again later.", { "Retry-After": "60" });
     }

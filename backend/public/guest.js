@@ -136,7 +136,9 @@ form.addEventListener("submit", async event => {
     const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     const result = await response.json();
     if (response.ok && result.saved === true) {
-      const song = songTitle ? "“" + songTitle + "”" : "Your song";
+      const name = result.title || songTitle;
+      const credit = result.artist ? " by " + result.artist : "";
+      const song = name ? "“" + name + "”" + credit : "Your song";
       show("Request sent", song + " is in the DJ’s queue.", { icon: "tick", another: true, focus: true });
     } else if (result.code === "draft" || result.code === "closed") {
       showClosed(result.code, true);

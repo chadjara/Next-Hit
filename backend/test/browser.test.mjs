@@ -85,7 +85,7 @@ test("small iPhone guest flow at 125% text, including draft, confirmation after 
     await page.getByLabel("Artist").fill("Earth, Wind & Fire");
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
-    await page.getByText("“September” is in the DJ’s queue.").waitFor();
+    await page.getByText("“September” by Earth, Wind & Fire is in the DJ’s queue.").waitFor();
     const queue = await api(`events/${draft.id}/queue`, "GET", undefined, token);
     assert.equal(queue.event.requestCount, 2);
     assert.equal(queue.songs[1].title, "September");

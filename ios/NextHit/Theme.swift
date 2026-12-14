@@ -2,16 +2,16 @@ import SwiftUI
 import UIKit
 
 enum Booth {
-    static let background = Color(rgb: 0x111220)
-    static let field = Color(rgb: 0x1D1D32)
-    static let raised = Color(rgb: 0x312A4C)
-    static let line = Color(rgb: 0x3D3755)
-    static let border = Color(rgb: 0x625A7A)
-    static let ink = Color(rgb: 0xFAF8FF)
-    static let muted = Color(rgb: 0xBCC1D9)
-    static let accent = Color(rgb: 0x5CFFD5)
-    static let violet = Color(rgb: 0xAE8AFF)
-    static let accentInk = Color(rgb: 0x0F2828)
+    static let background = Color(rgb: 0x110e20)
+    static let field = Color(rgb: 0x211B36)
+    static let raised = Color(rgb: 0x392B59)
+    static let line = Color(rgb: 0x443665)
+    static let border = Color(rgb: 0x79689B)
+    static let ink = Color(rgb: 0xF8F5FF)
+    static let muted = Color(rgb: 0xC8BFDF)
+    static let accent = Color(rgb: 0x52F5CF)
+    static let violet = Color(rgb: 0xB798FF)
+    static let accentInk = Color(rgb: 0x0B2425)
     static let error = Color(rgb: 0xFFB4BC)
 
     static func type(_ size: CGFloat, relativeTo style: Font.TextStyle = .body, strong: Bool = false) -> Font {
