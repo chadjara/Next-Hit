@@ -50,7 +50,8 @@ jobs:
           if (!response.ok) throw Error('Cloudflare settings check returned ' + response.status);
           const { result } = await response.json();
           for (const name of ['ACCOUNT_FROM','RESEND_API_KEY','APPLE_TEAM_ID','APPLE_KEY_ID','APPLE_PRIVATE_KEY']) {
-            console.log('Worker binding', name, result.bindings.some(b => b.name === name) ? 'present' : 'missing');
+            const binding = result.bindings.find(b => b.name === name);
+            console.log('Worker binding', name, !binding ? 'missing' : binding.type === 'secret_text' ? 'secret' : 'variable');
           }
           JS
       - uses: actions/checkout@v4
