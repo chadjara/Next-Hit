@@ -34,6 +34,16 @@ final class AppState: ObservableObject {
 
     func signIn(email: String, key: String) async throws {
         let result = try await api.signIn(email: email, accessKey: key)
+        try accept(result)
+    }
+
+    func deleteAccount(proof: [String: String]) async throws {
+        try await api.deleteAccount(token: requireToken(), proof: proof)
+        clearSession()
+        try? SessionKeychain.clear()
+    }
+
+    func accept(_ result: SignInResult) throws {
         try SessionKeychain.save(result.token)
         setSession(result.token, profile: result.dj)
     }

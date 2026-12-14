@@ -37,6 +37,7 @@ extension AlertMode {
 }
 
 struct DJProfile: Decodable {
+    var apple: Bool? = nil
     let email: String
     var alerts: AlertMode
 }

@@ -76,8 +76,12 @@ security import "$work_dir/distribution.p12" -k "$keychain" -P "$IOS_CERTIFICATE
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
 security list-keychains -d user -s "$keychain"
 
+account_settings=("NEXT_HIT_APPLE=NO")
+if "$plist" -c 'Print :Entitlements:com.apple.developer.applesignin:0' "$work_dir/profile.plist" 2>/dev/null | grep -qx Default; then
+  account_settings=("NEXT_HIT_APPLE=YES" "CODE_SIGN_ENTITLEMENTS=NextHit/Apple.entitlements")
+fi
 xcodebuild -version
-xcodebuild archive -project ios/NextHit.xcodeproj -scheme NextHit -configuration Release \
+xcodebuild archive "${account_settings[@]}" -project ios/NextHit.xcodeproj -scheme NextHit -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$work_dir/NextHit.xcarchive" \
   "NEXT_HIT_API_ORIGIN=${NEXT_HIT_API_ORIGIN%/}" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
   CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" \

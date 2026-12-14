@@ -1,3 +1,4 @@
+import { credential } from "./accounts.mjs";
 import { songDetails } from "./metadata.mjs";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
@@ -98,7 +99,7 @@ export class Store {
     const email = cleanText(fields.email, 254, "email address")?.toLowerCase();
     const key = djAccessKey(fields.accessKey);
     if (!email || !djEmail.test(email) || !key) {
-      throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
+      throw new APIError(401, "bad_credentials", "Check your email and password.");
     }
     const ip = await this.ip("login");
     const attempts = await this.query(`
@@ -107,9 +108,13 @@ export class Store {
       RETURNING attempts
     `, ip, Math.floor(this.now / (10 * minute))).first();
     if (!attempts) throw rate("Too many sign-in attempts. Try again shortly.", 600);
-    const hash = await accessHash(this.env.AUTH_PEPPER, "pilot", key);
-    const dj = await this.query("SELECT id, email, alerts FROM djs WHERE email = ? AND access_hash = ?", email, hash).first();
-    if (!dj) throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
+    const dj = await this.query("SELECT * FROM djs WHERE email=?", email).first();
+    const hash = await credential(this.env, key, dj?.access_hash ?? "v1:unknown:");
+    if (!dj || dj.apple_id || hash !== dj.access_hash) throw new APIError(401, "bad_credentials", "Check your email and password.");
+    return this.session(dj, hash);
+  }
+
+  async session(dj, hash) {
     const token = randomToken();
     const expiry = this.now + 30 * 24 * hour;
     const session = await this.query(`
@@ -117,15 +122,15 @@ export class Store {
       SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ?
       RETURNING id
     `, await digest(token), expiry, dj.id, hash).first();
-    if (!session) throw new APIError(401, "bad_credentials", "Check your email and pilot access key.");
-    return { token, dj: { email: dj.email, alerts: dj.alerts } };
+    if (!session) throw new APIError(401, "bad_credentials", "Check your email and password.");
+    return { token, dj: { email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts } };
   }
 
   async auth() {
     const token = this.request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
     if (!token) throw unauthorized();
     const session = await this.query(`
-      SELECT s.id AS session_id, d.id AS id, d.email, d.alerts
+      SELECT s.id AS session_id, d.id AS id, d.email, d.alerts, d.apple_id, d.access_hash
       FROM sessions s JOIN djs d ON d.id = s.dj_id WHERE s.id = ? AND s.expires_at > ?
     `, await digest(token), this.now).first();
     if (!session) throw unauthorized();
@@ -139,7 +144,7 @@ export class Store {
   async preferences(dj, preference) {
     if (!alerts.has(preference)) throw invalid("Select a notification preference.");
     await this.query("UPDATE djs SET alerts = ? WHERE id = ?", preference, dj.id).run();
-    return { email: dj.email, alerts: preference };
+    return { email: dj.email, apple: !!dj.apple_id, alerts: preference };
   }
 
   async registerDevice(dj, fields) {
@@ -294,6 +299,7 @@ export class Store {
 
 export async function cleanup(db, now) {
   await db.batch([
+    db.prepare("DELETE FROM account_codes WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM events WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM login_limits WHERE bucket < ?").bind(Math.floor(now / (10 * minute)))

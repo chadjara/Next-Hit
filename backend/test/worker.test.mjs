@@ -48,7 +48,7 @@ before(async () => {
     } }]
   });
   db = env.DB = await mf.getD1Database("DB");
-  for (const name of ["0001_pilot.sql", "0002_revoke_sessions_on_key_change.sql"]) {
+  for (const name of ["0001_pilot.sql", "0002_revoke_sessions_on_key_change.sql", "0003_accounts.sql"]) {
     const sql = await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8");
     await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
   }
@@ -318,4 +318,45 @@ test("reads Apple song IDs and YouTube credits without following untrusted redir
   assert.deepEqual(await resolve("https://youtu.be/Gs069dndIYk"), { title: "Get Lucky", artist: "Daft Punk" });
   assert.deepEqual(await resolve("https://spotify.link/abc"), {});
   assert.equal(mock.mock.callCount(), 3);
+});
+
+test("email ownership, single-use codes, session rotation and permanent deletion", async t => {
+  env.RESEND_API_KEY = "mock";
+  env.ACCOUNT_FROM = "accounts@example.com";
+  let code;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://api.resend.com/emails");
+    code = JSON.parse(init.body).text.match(/\d{8}/)?.[0];
+    return Response.json({});
+  });
+  const email = "new@example.com";
+  const password = "A private password!";
+  const send = purpose => dj("account/code", "POST", { purpose, email });
+  const verify = (purpose, password, value = code) => dj("account/verify", "POST", { purpose, password, email, code: value });
+  assert.equal((await send("register")).status, 200);
+  assert.match(code, /^\d{8}$/);
+  assert.equal((await send("register")).status, 429);
+  assert.equal((await verify("reset", password)).status, 400);
+  assert.equal((await verify("register", password, "invalid")).status, 400);
+  const registered = await verify("register", password);
+  assert.equal(registered.status, 200);
+  const token = registered.body.token;
+  assert.equal((await verify("register", password)).status, 400);
+  const login = key => dj("sign-in", "POST", { email, accessKey: key });
+  assert.equal((await login(password)).status, 200);
+  const created = await dj("events", "POST", { name: "Private", duration: 6 }, token);
+  assert.equal(created.status, 201);
+  assert.equal((await send("reset")).status, 200);
+  const next = password + " changed";
+  const reset = await verify("reset", next);
+  assert.equal(reset.status, 200);
+  assert.equal((await dj("me", "GET", undefined, token)).status, 401);
+  assert.equal((await login(password)).status, 401);
+  assert.equal((await login(next)).status, 200);
+  const remove = password => dj("account/delete", "POST", { password }, reset.body.token);
+  assert.equal((await remove(password)).status, 400);
+  assert.equal((await remove(next)).status, 200);
+  assert.equal((await dj("me", "GET", undefined, reset.body.token)).status, 401);
+  assert.equal(await db.prepare("SELECT id FROM djs WHERE email=?").bind(email).first(), null);
+  assert.equal(await db.prepare("SELECT id FROM events WHERE name='Private'").first(), null);
 });

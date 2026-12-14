@@ -358,6 +358,7 @@ struct NotificationHint: View {
 }
 
 struct NotificationSettings: View {
+    @State private var deleting = false
     @ObservedObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
@@ -386,6 +387,11 @@ struct NotificationSettings: View {
                     if let profile = app.profile {
                         Label(profile.email, systemImage: "person.crop.circle").font(Booth.type(16)).boothRow()
                     }
+                    Button("Delete Account", role: .destructive) { deleting = true }
+                        .disabled(busy).boothRow()
+                        .sheet(isPresented: $deleting) {
+                            AccountSheet(app: app, action: .delete, email: app.profile?.email ?? "")
+                        }
                     Button("Sign Out", role: .destructive) { Task { await signOut() } }
                         .frame(minHeight: 44)
                         .disabled(busy)
