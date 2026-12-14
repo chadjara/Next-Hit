@@ -1,13 +1,14 @@
 :root {
-  --bg: #101313;
-  --field: #1c2020;
-  --line: #555f5c;
-  --rule: #363c3b;
-  --ink: #f7f6ef;
-  --muted: #afb9b6;
-  --accent: #a0eac8;
-  --accent-ink: #10261d;
-  --error: #ffb5af;
+  --bg: #111220;
+  --field: #1d1d32;
+  --line: #696a88;
+  --rule: #393957;
+  --ink: #faf8ff;
+  --muted: #bcc1d9;
+  --accent: #5cffd5;
+  --violet: #ae8aff;
+  --accent-ink: #111220;
+  --error: #ffb5ce;
   color-scheme: dark;
   background: var(--bg);
   color: var(--ink);
@@ -48,20 +49,18 @@ body {
   width: 2.1875rem;
   height: 2.1875rem;
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .1875rem;
-  border-radius: .625rem;
-  background: var(--accent);
+  display: block;
+  object-fit: contain;
 }
-.mark i { height: .625rem; width: .1875rem; background: var(--accent-ink); border-radius: 2px; }
-.mark i:nth-child(2) { height: 1.1875rem; }
-.mark i:nth-child(3) { height: .8125rem; }
 .brand { font-size: 1.25rem; letter-spacing: -.035em; font-weight: 750; }
 .sleeve { flex: 1; position: relative; align-self: stretch; }
 .vinyl { position: absolute; width: min(100%, 9.25rem); right: 0; bottom: 0; transform: translateY(42%); }
-.glint { filter: brightness(1.9); }
+.platter { fill: var(--field); stroke: var(--line); }
+.grooves { stroke: var(--rule); }
+.glint { stroke: var(--violet); opacity: .74; }
+.record-label { fill: var(--accent); }
+.label-ring { stroke: var(--accent-ink); opacity: .45; }
+.spindle { fill: var(--bg); }
 main { padding-top: clamp(1.75rem, 4vh, 2.5rem); }
 .event {
   display: flex;
@@ -117,9 +116,9 @@ fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
   cursor: pointer;
 }
 .methods input:checked + label {
-  background: #303937;
-  box-shadow: inset 0 0 0 1px #44524c;
-  color: var(--accent);
+  background: #32274b;
+  box-shadow: inset 0 0 0 1px #8874b0;
+  color: var(--violet);
 }
 label, summary { font-weight: 650; font-size: .9375rem; }
 .fields label { display: flex; align-items: baseline; gap: .5rem; }
@@ -136,7 +135,7 @@ input:not([type="radio"]) {
   font: inherit;
   font-size: 1.0625rem;
 }
-input::placeholder { color: #9ca6a3; opacity: 1; }
+input::placeholder { color: #a7aac1; opacity: 1; }
 .fields label:not(:first-child) { margin-top: 1.25rem; }
 .hint, .optional, .footnote { color: var(--muted); font-size: .875rem; font-weight: 400; }
 .hint { margin: .625rem .125rem 0; }

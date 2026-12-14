@@ -483,7 +483,7 @@ struct QueueRow: View {
                         Image(systemName: song.status.icon)
                         Text(song.status.label)
                     }
-                    .foregroundStyle(song.status == .next ? Booth.accent : Booth.muted)
+                    .foregroundStyle(song.status == .next ? Booth.violet : Booth.muted)
                     if !song.links.isEmpty { Image(systemName: "link").foregroundStyle(Booth.muted) }
                     if !size.isAccessibilitySize { newBadge }
                 }

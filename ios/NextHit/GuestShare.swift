@@ -170,14 +170,7 @@ enum GuestQR {
         let brand = "Next Hit" as NSString
         let size = brand.size(withAttributes: attributes)
         let x = center.x - (size.width + 44) / 2
-        UIColor(Booth.accent).setFill()
-        UIBezierPath(roundedRect: CGRect(x: x, y: center.y - 17, width: 34, height: 34), cornerRadius: 8).fill()
-        UIColor.black.setFill()
-        let heights: [CGFloat] = [10, 17, 12]
-        for (index, height) in heights.enumerated() {
-            let bar = CGRect(x: x + 9.5 + CGFloat(index) * 6, y: center.y - height / 2, width: 3, height: height)
-            UIBezierPath(roundedRect: bar, cornerRadius: 1.5).fill()
-        }
+        UIImage(named: "TurntableMark")?.draw(in: CGRect(x: x, y: center.y - 17, width: 34, height: 34))
         brand.draw(at: CGPoint(x: x + 44, y: center.y - size.height / 2), withAttributes: attributes)
     }
 

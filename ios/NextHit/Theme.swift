@@ -2,16 +2,17 @@ import SwiftUI
 import UIKit
 
 enum Booth {
-    static let background = Color(rgb: 0x101313)
-    static let field = Color(rgb: 0x1C2020)
-    static let raised = Color(rgb: 0x2C3231)
-    static let line = Color(rgb: 0x363C3B)
-    static let border = Color(rgb: 0x555F5C)
-    static let ink = Color(rgb: 0xF7F6EF)
-    static let muted = Color(rgb: 0xAFB9B6)
-    static let accent = Color(rgb: 0xA0EAC8)
-    static let accentInk = Color(rgb: 0x10261D)
-    static let error = Color(rgb: 0xFFB5AF)
+    static let background = Color(rgb: 0x111220)
+    static let field = Color(rgb: 0x1D1D32)
+    static let raised = Color(rgb: 0x312A4C)
+    static let line = Color(rgb: 0x3D3755)
+    static let border = Color(rgb: 0x625A7A)
+    static let ink = Color(rgb: 0xFAF8FF)
+    static let muted = Color(rgb: 0xBCC1D9)
+    static let accent = Color(rgb: 0x5CFFD5)
+    static let violet = Color(rgb: 0xAE8AFF)
+    static let accentInk = Color(rgb: 0x0F2828)
+    static let error = Color(rgb: 0xFFB4BC)
 
     static func type(_ size: CGFloat, relativeTo style: Font.TextStyle = .body, strong: Bool = false) -> Font {
         let families = strong
@@ -37,7 +38,7 @@ struct BoothButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 12 : 15, style: .continuous)
-        let primaryFill = enabled ? Booth.accent : Color(rgb: 0x2C4037)
+        let primaryFill = enabled ? Booth.accent : Color(rgb: 0x20383E)
         configuration.label
             .font(Booth.type(compact ? 14 : 16, relativeTo: compact ? .subheadline : .body, strong: true))
             .foregroundStyle(enabled ? (prominent ? Booth.accentInk : Booth.ink) : Booth.muted)
@@ -58,14 +59,11 @@ struct BoothButtonStyle: ButtonStyle {
 struct BoothBrand: View {
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 3) {
-                ForEach([10, 19, 13], id: \.self) { height in
-                    Capsule().fill(Booth.accentInk).frame(width: 3, height: CGFloat(height))
-                }
-            }
-            .frame(width: 35, height: 35)
-            .background(Booth.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
+            Image("TurntableMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 38, height: 38)
+                .accessibilityHidden(true)
             Text("Next Hit")
                 .font(Booth.type(20, relativeTo: .title3, strong: true))
                 .tracking(-0.6)
@@ -87,17 +85,17 @@ struct Vinyl: View {
                 Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
                                        width: radius * 2, height: radius * 2))
             }
-            context.fill(disc(r), with: .color(Color(rgb: 0x181C1C)))
+            context.fill(disc(r), with: .color(Color(rgb: 0x17162B)))
             context.stroke(disc(r - 0.75), with: .color(Booth.border), lineWidth: 1)
             let grooves = diameter < 80 ? 4 : 11
             for index in 0...grooves {
                 let radius = r * (0.45 + 0.46 * CGFloat(index) / CGFloat(grooves))
                 context.stroke(disc(radius), with: .color(Booth.line), lineWidth: max(0.6, r * 0.013))
-                for angle in [-58.0, 122.0] {
+                for (angle, highlight) in [(-58.0, Booth.violet), (122.0, label)] {
                     var arc = Path()
                     arc.addArc(center: center, radius: radius, startAngle: .degrees(angle),
                                endAngle: .degrees(angle + 32), clockwise: false)
-                    context.stroke(arc, with: .color(Booth.border), lineWidth: max(0.8, r * 0.02))
+                    context.stroke(arc, with: .color(highlight.opacity(0.42)), lineWidth: max(0.8, r * 0.02))
                 }
             }
             context.fill(disc(r * 0.36), with: .color(label))
@@ -112,7 +110,11 @@ struct Vinyl: View {
 struct EventStatus: View {
     let phase: EventPhase
     var body: some View {
-        let color = phase == .open ? Booth.accent : Booth.muted
+        let color: Color = switch phase {
+        case .open: Booth.accent
+        case .draft: Booth.violet
+        case .closed: Booth.muted
+        }
         HStack(spacing: 6) {
             if phase == .open {
                 Circle().fill(color).frame(width: 7, height: 7)

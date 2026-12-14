@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101313">
+  <meta name="theme-color" content="#111220">
   <meta name="robots" content="noindex, nofollow">
   <title>Next Hit · Song requests</title>
-  <link rel="icon" href="/mark.png" type="image/png">
-  <link rel="stylesheet" href="/guest.css?v=2">
+  <link rel="icon" href="/mark.png?v=3" type="image/png">
+  <link rel="stylesheet" href="/guest.css?v=3">
   <script type="module" src="/guest.js?v=2"></script>
 </head>
 <body>
@@ -26,21 +26,24 @@
     <symbol id="send-icon" viewBox="0 0 24 24"><path d="m21 3-7 18-3-8-8-3zM11 13 21 3"/></symbol>
   </svg>
   <header class="top">
-    <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <img class="mark" src="/mark.png?v=3" alt="" width="35" height="35">
     <span class="brand">Next Hit</span>
     <div class="sleeve" aria-hidden="true">
       <svg class="vinyl" viewBox="-100 -100 200 200" fill="none" aria-hidden="true">
-        <circle r="99" fill="#181c1c" stroke="#555f5c"/>
+        <circle class="platter" r="99"/>
         <g transform="rotate(-12)">
-          <g id="grooves" stroke="#363c3b" stroke-width="1.25">
-            <circle r="93"/><circle r="89"/><circle r="85"/><circle r="81"/><circle r="77"/>
-            <circle r="73"/><circle r="69"/><circle r="65"/><circle r="61"/><circle r="57"/>
-            <circle r="53"/><circle r="49"/><circle r="45"/>
-          </g>
-          <clipPath id="highlights"><path d="M0 0 53-86 91-45ZM0 0-53 86-91 45Z"/></clipPath>
+          <defs>
+            <g id="grooves" stroke-width="1.25">
+              <circle r="93"/><circle r="89"/><circle r="85"/><circle r="81"/><circle r="77"/>
+              <circle r="73"/><circle r="69"/><circle r="65"/><circle r="61"/><circle r="57"/>
+              <circle r="53"/><circle r="49"/><circle r="45"/>
+            </g>
+            <clipPath id="highlights"><path d="M0 0 53-86 91-45ZM0 0-53 86-91 45Z"/></clipPath>
+          </defs>
+          <use href="#grooves" class="grooves"/>
           <use href="#grooves" clip-path="url(#highlights)" class="glint"/>
         </g>
-        <circle r="36" fill="#a0eac8"/><circle r="27" stroke="#72b597"/><circle r="6" fill="#101313"/>
+        <circle class="record-label" r="36"/><circle class="label-ring" r="27"/><circle class="spindle" r="6"/>
       </svg>
     </div>
   </header>

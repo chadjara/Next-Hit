@@ -156,7 +156,7 @@ private struct EventRow: View {
     var body: some View {
         HStack(spacing: 14) {
             if size < .xxLarge {
-                Vinyl(diameter: 56, label: event.state == .open ? Booth.accent : Booth.muted)
+                Vinyl(diameter: 56, label: event.state == .open ? Booth.accent : Booth.violet)
             }
             VStack(alignment: .leading, spacing: 7) {
                 ViewThatFits(in: .horizontal) {
@@ -293,10 +293,10 @@ struct CreateEventView: View {
         } label: {
             Text("\(hours)h")
                 .font(Booth.type(16, strong: true))
-                .foregroundStyle(selected ? Booth.accent : Booth.ink)
+                .foregroundStyle(selected ? Booth.violet : Booth.ink)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(selected ? Booth.accent.opacity(0.12) : Booth.field, in: shape)
-                .overlay { shape.strokeBorder(selected ? Booth.accent : Booth.line, lineWidth: selected ? 2 : 1) }
+                .background(selected ? Booth.violet.opacity(0.16) : Booth.field, in: shape)
+                .overlay { shape.strokeBorder(selected ? Booth.violet : Booth.line, lineWidth: selected ? 2 : 1) }
         }
         .accessibilityLabel("\(hours) hours")
         .accessibilityAddTraits(selected ? .isSelected : [])
