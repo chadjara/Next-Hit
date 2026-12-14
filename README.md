@@ -10,7 +10,7 @@ In **Settings → Delete Account**, confirm the password or authenticate again w
 
 ### Service configuration
 
-1. Verify the sender domain in Resend. On Cloudflare Worker `next-hit-pilot`, set encrypted secrets `ACCOUNT_FROM` (a verified sender such as `Next Hit <accounts@your-domain.example>`) and `RESEND_API_KEY` (sending permission for that domain). Use encrypted secrets so Wrangler keeps these settings on deploy.
+1. The sender is `Next Hit <accounts@cjaratech.com>` in `backend/wrangler.jsonc`. On Cloudflare Worker `next-hit-pilot`, set `RESEND_API_KEY` as an encrypted secret with sending permission limited to `cjaratech.com`.
 2. Enable Sign in with Apple for `com.cjaratech.nexthit` in Apple Developer. Create a Sign in with Apple key for that primary App ID. The backend workflow reads `APPLE_TEAM_ID` from the original signing profile. Save `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (the complete multiline .p8) as encrypted Worker secrets. The App Store Connect upload key is a separate credential.
 3. The archive script fetches the active `Next Hit App Store Apple Sign In` profile from Apple and checks its team, certificate and entitlement against the original signing identity in `IOS_PROVISIONING_PROFILE_BASE64`. For manual builds set `NEXT_HIT_APPLE=YES` and use `NextHit/Apple.entitlements` with the appropriate signed profile.
 4. Apply migrations through `0003_accounts.sql` and deploy the Worker before releasing the iOS update. Keep the existing AUTH_PEPPER. Check the production sender, reset, Apple sign-in and deletion using disposable accounts. Never commit secrets or include codes in logs.
