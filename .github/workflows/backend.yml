@@ -65,3 +65,34 @@ jobs:
           assert entitlements['application-identifier'].endswith('.com.cjaratech.nexthit')
           print('Apple sign-in entitlement', 'present' if 'Default' in entitlements.get('com.apple.developer.applesignin', []) else 'missing')
           PY
+      - name: Check Apple App ID capabilities
+        if: always()
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { sign } from 'node:crypto';
+          const { ASC_ISSUER_ID: iss, ASC_KEY_ID: kid, ASC_PRIVATE_KEY: key } = process.env;
+          const apiRoot = 'https://api.appstoreconnect.apple.com/v1/';
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const iat = Math.floor(Date.now() / 1000);
+          const header = encode({ alg: 'ES256', typ: 'JWT', kid });
+          const payload = encode({ iss, iat, exp: iat + 480, aud: 'appstoreconnect-v1' });
+          const input = header + '.' + payload;
+          const signature = sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' });
+          const jwt = input + '.' + signature.toString('base64url');
+          async function get(path) {
+            const res = await fetch(apiRoot + path, {headers: {Authorization: 'Bearer ' + jwt}, redirect: 'error'});
+            if (!res.ok) throw Error('Apple provisioning API returned ' + res.status);
+            return (await res.json()).data;
+          }
+          const identifier = 'com.cjaratech.nexthit';
+          const items = await get('bundleIds?filter[identifier]=' + identifier);
+          const app = items.find(item => item.attributes.identifier === identifier);
+          if (!app) throw Error('Next Hit App ID unavailable');
+          const capabilities = await get('bundleIds/' + app.id + '/bundleIdCapabilities');
+          const enabled = capabilities.some(item => item.attributes.capabilityType === 'APPLE_ID_AUTH');
+          console.log('Apple capability', enabled ? 'enabled' : 'disabled');
+          JS
