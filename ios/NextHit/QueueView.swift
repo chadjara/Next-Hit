@@ -160,6 +160,7 @@ struct QueueScreen: View {
                     ChoiceRow(title: "Use Default", icon: "slider.horizontal.3", selected: selection == nil,
                               detail: app.profile?.alerts.label)
                 }
+                .buttonStyle(BoothTapStyle())
                 .boothRow()
                 ForEach(AlertMode.allCases) { mode in
                     Button {
@@ -167,6 +168,7 @@ struct QueueScreen: View {
                     } label: {
                         ChoiceRow(title: mode.label, icon: mode.icon, selected: mode == selection)
                     }
+                    .buttonStyle(BoothTapStyle())
                     .boothRow()
                 }
                 if let effective = selection ?? app.profile?.alerts, effective != .off {
@@ -368,22 +370,7 @@ struct QueueContent: View {
                             .frame(minHeight: 44)
                     }
                 } else {
-                    HStack(spacing: 0) {
-                        ForEach(QueueFilter.allCases) { item in
-                            Button { filter = item } label: {
-                                Text(item.rawValue)
-                                    .font(Booth.type(14, relativeTo: .subheadline, strong: true))
-                                    .foregroundStyle(filter == item ? Booth.accent : Booth.muted)
-                                    .frame(maxWidth: .infinity, minHeight: 46)
-                                    .contentShape(Rectangle())
-                                    .overlay(alignment: .bottom) {
-                                        if filter == item { Capsule().fill(Booth.accent).frame(height: 3) }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(filter == item ? .isSelected : [])
-                        }
-                    }
+                    QueueTabs(selection: $filter)
                 }
             }
         }
@@ -439,7 +426,7 @@ struct QueueContent: View {
         Button { onSong(song) } label: {
             QueueRow(song: song, isNew: contents.newIDs.contains(song.id))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BoothTapStyle())
         .boothRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Played", systemImage: "checkmark") { onMark(song, .played) }.tint(Booth.raised)
@@ -449,6 +436,41 @@ struct QueueContent: View {
         .accessibilityAction(named: Text("Mark Played")) { onMark(song, .played) }
         .accessibilityAction(named: Text("Skip")) { onMark(song, .skipped) }
         .disabled(saving)
+    }
+}
+
+struct QueueTabs: View {
+    @Binding var selection: QueueFilter
+    @Namespace private var indicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(QueueFilter.allCases) { item in
+                let selected = selection == item
+                Button { selection = item } label: {
+                    Text(item.rawValue)
+                        .font(Booth.type(14, relativeTo: .subheadline, strong: true))
+                        .foregroundStyle(selected ? Booth.accent : Booth.muted)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(BoothTapStyle(scale: 0.91))
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Capsule()
+                            .fill(Booth.accent)
+                            .frame(height: 3)
+                            .matchedGeometryEffect(id: "selection", in: indicator)
+                            .transition(.identity)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        // Animate just the controls. The live list must stay put during a refresh.
+        .animation(reduceMotion ? nil : .spring(duration: 0.29, bounce: 0.18), value: selection)
     }
 }
 
@@ -467,6 +489,7 @@ struct QueueRow: View {
     let song: Song
     let isNew: Bool
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -487,6 +510,8 @@ struct QueueRow: View {
                 HStack(spacing: 10) {
                     HStack(spacing: 5) {
                         Image(systemName: song.status.icon)
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .animation(.easeOut(duration: 0.18), value: song.status)
                         Text(song.status.label)
                     }
                     .foregroundStyle(song.status == .next ? Booth.violet : Booth.muted)
@@ -558,6 +583,7 @@ struct SongActions: View {
                         } label: {
                             ChoiceRow(title: status.label, icon: status.icon, selected: status == song.status)
                         }
+                        .buttonStyle(BoothTapStyle())
                         .boothRow()
                     }
                 }

@@ -8,6 +8,7 @@ struct GuestShareView: View {
     var onOpenRequests: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copied = false
     @State private var qr: UIImage?
     @State private var pdf: URL?
@@ -96,7 +97,14 @@ struct GuestShareView: View {
             copied = true
             UIAccessibility.post(notification: .announcement, argument: "Guest link copied")
         } label: {
-            Label(copied ? "Copied" : "Copy Link", systemImage: copied ? "checkmark" : "link")
+            Label {
+                Text(copied ? "Copied" : "Copy Link")
+            } icon: {
+                Image(systemName: copied ? "checkmark.circle.fill" : "link")
+                    .foregroundStyle(copied ? Booth.accent : Booth.ink)
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                    .animation(.easeOut(duration: 0.18), value: copied)
+            }
         }
         .buttonStyle(BoothButtonStyle())
         ShareLink(item: event.guestURL) {

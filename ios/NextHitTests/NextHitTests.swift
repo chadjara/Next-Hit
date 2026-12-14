@@ -57,6 +57,29 @@ import UIKit
 import PDFKit
 
 final class NextHitScreenTests: XCTestCase {
+    @MainActor
+    func testPressFeedbackRespectsReduceMotionAndDisabledControls() throws {
+        // Render the same record in each state, without relying on animation timing.
+        let record = Vinyl(diameter: 56)
+        let down = BoothPress(isPressed: true, scale: 0.9)
+        let up = BoothPress(isPressed: false, scale: 0.9)
+        func pixels<V: View>(_ view: V) throws -> Data {
+            let image = try XCTUnwrap(ImageRenderer(content: view).uiImage)
+            XCTAssertEqual(image.size, CGSize(width: 56, height: 56))
+            return try XCTUnwrap(image.pngData())
+        }
+
+        let normal = try pixels(down.effect(on: record, enabled: true, reduceMotion: false))
+        let reduced = try pixels(down.effect(on: record, enabled: true, reduceMotion: true))
+        let disabled = try pixels(down.effect(on: record, enabled: false, reduceMotion: false))
+        let released = try pixels(up.effect(on: record, enabled: true, reduceMotion: false))
+        XCTAssertNotEqual(normal, reduced)
+        XCTAssertNotEqual(reduced, released)
+        XCTAssertEqual(reduced, try pixels(record.opacity(0.78)))
+        XCTAssertEqual(disabled, released)
+        XCTAssertEqual(released, try pixels(record))
+    }
+
     // Render the presentation views directly. No device credentials, API calls or live QR links.
     @MainActor
     func testSmallPhoneLayouts() async throws {

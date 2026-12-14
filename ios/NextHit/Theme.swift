@@ -31,6 +31,43 @@ private extension Color {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var recordPressed = false
+}
+
+// Drive feedback from the native press so scrolling, cancellation and swipe actions still work.
+struct BoothPress: ViewModifier {
+    let isPressed: Bool
+    let scale: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        effect(on: content, enabled: enabled, reduceMotion: reduceMotion)
+    }
+
+    func effect<Label: View>(on label: Label, enabled: Bool, reduceMotion: Bool) -> some View {
+        let pressed = enabled && isPressed
+        let moving = pressed && !reduceMotion
+        let response: Animation = pressed ? .easeOut(duration: 0.08) : .spring(duration: 0.32, bounce: 0.32)
+        return label
+            .environment(\.recordPressed, moving)
+            .scaleEffect(moving ? scale : 1)
+            .opacity(pressed ? 0.78 : 1)
+            .animation(reduceMotion ? nil : response, value: pressed)
+    }
+}
+
+struct BoothTapStyle: ButtonStyle {
+    var scale: CGFloat = 0.98
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(BoothPress(isPressed: configuration.isPressed, scale: scale))
+            .contentShape(Rectangle())
+    }
+}
+
 struct BoothButtonStyle: ButtonStyle {
     var prominent = false
     var compact = false
@@ -51,7 +88,7 @@ struct BoothButtonStyle: ButtonStyle {
             .overlay {
                 if !prominent { shape.strokeBorder(Booth.line) }
             }
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .modifier(BoothPress(isPressed: configuration.isPressed, scale: compact ? 0.94 : 0.97))
             .contentShape(shape)
     }
 }
@@ -76,6 +113,7 @@ struct BoothBrand: View {
 struct Vinyl: View {
     var diameter: CGFloat = 112
     var label = Booth.accent
+    @Environment(\.recordPressed) private var recordPressed
 
     var body: some View {
         Canvas { context, size in
@@ -103,6 +141,7 @@ struct Vinyl: View {
             context.fill(disc(r * 0.07), with: .color(Booth.background))
         }
         .frame(width: diameter, height: diameter)
+        .rotationEffect(.degrees(recordPressed ? -42 : 0))
         .accessibilityHidden(true)
     }
 }
@@ -158,7 +197,10 @@ struct BoothField: ViewModifier {
             .padding(.vertical, 5)
             .frame(minHeight: 54)
             .background(Booth.field, in: shape)
-            .overlay { shape.strokeBorder(focused ? Booth.accent : Booth.border, lineWidth: focused ? 1.5 : 1) }
+            .overlay {
+                shape.strokeBorder(focused ? Booth.accent : Booth.border, lineWidth: focused ? 1.5 : 1)
+                    .animation(.easeOut(duration: 0.16), value: focused)
+            }
     }
 }
 
@@ -177,6 +219,7 @@ struct ChoiceRow: View {
     let icon: String
     let selected: Bool
     var detail: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 14) {
@@ -195,9 +238,11 @@ struct ChoiceRow: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
                     .foregroundStyle(Booth.accent)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     .accessibilityHidden(true)
             }
         }
+        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.25), value: selected)
         .padding(.vertical, 5)
         .frame(minHeight: 48)
         .contentShape(Rectangle())

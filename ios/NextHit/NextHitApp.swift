@@ -143,6 +143,7 @@ struct SignInScreen: View {
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(BoothTapStyle(scale: 0.88))
                         .padding(.trailing, -10)
                         .accessibilityLabel(showingPassword ? "Hide password" : "Show password")
                     }

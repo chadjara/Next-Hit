@@ -76,6 +76,7 @@ struct EventListContent: View {
                             .foregroundStyle(Booth.ink)
                             .background(Booth.field, in: Circle())
                     }
+                    .buttonStyle(BoothTapStyle(scale: 0.88))
                     .accessibilityLabel("Settings")
                 }
                 .padding(.vertical, 14)
@@ -103,7 +104,7 @@ struct EventListContent: View {
                             NavigationLink(value: event.id) {
                                 EventRow(event: event)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(BoothTapStyle())
                             Divider().overlay(Booth.line)
                         }
                     }
@@ -297,7 +298,9 @@ struct CreateEventView: View {
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(selected ? Booth.violet.opacity(0.16) : Booth.field, in: shape)
                 .overlay { shape.strokeBorder(selected ? Booth.violet : Booth.line, lineWidth: selected ? 2 : 1) }
+                .animation(.easeOut(duration: 0.16), value: selected)
         }
+        .buttonStyle(BoothTapStyle(scale: 0.92))
         .accessibilityLabel("\(hours) hours")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -374,6 +377,7 @@ struct NotificationSettings: View {
                         } label: {
                             ChoiceRow(title: mode.label, icon: mode.icon, selected: app.profile?.alerts == mode)
                         }
+                        .buttonStyle(BoothTapStyle())
                         .disabled(busy)
                         .boothRow()
                     }
