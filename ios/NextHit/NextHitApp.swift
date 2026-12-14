@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 @main
@@ -60,6 +61,7 @@ struct NextHitApp: App {
 
 struct SignInScreen: View {
     @ObservedObject var app: AppState
+    @State private var action: AccountAction?
     @State private var email = ""
     @State private var key = ""
     @State private var busy = false
@@ -162,6 +164,28 @@ struct SignInScreen: View {
                 .buttonStyle(BoothButtonStyle(prominent: true))
                 .disabled(!ready)
                 .padding(.top, 6)
+                VStack(spacing: 12) {
+                    Button("Create Account") { action = .register }
+                        .buttonStyle(BoothButtonStyle())
+                    if Bundle.main.object(forInfoDictionaryKey: "AppleAccountEnabled") as? String == "YES" {
+                        AppleAccountButton(error: $error) { code in
+                            busy = true
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    let result = try await app.api.verifyAccount(["code": code], apple: true)
+                                    try app.accept(result)
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    }
+                    Button("Forgot Password?") { action = .reset }
+                        .font(Booth.type(16, strong: true)).frame(minHeight: 44)
+                }
+                .disabled(busy)
+            }
+            .sheet(item: $action) { action in
+                AccountSheet(app: app, action: action, email: email)
             }
             .frame(maxWidth: 440)
             .padding(.horizontal, 24)
@@ -195,6 +219,145 @@ struct SignInScreen: View {
             } catch {
                 self.error = (error as? APIError)?.message ?? "Couldn’t sign in. Check your connection and try again."
             }
+        }
+    }
+}
+
+enum AccountAction: String, Identifiable {
+    case register, reset, delete
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .register: "Create Account"
+        case .reset: "Reset Password"
+        case .delete: "Delete Account"
+        }
+    }
+}
+
+private struct AppleAccountButton: View {
+    @Binding var error: String?
+    let onCode: (String) -> Void
+
+    var body: some View {
+        SignInWithAppleButton(.continue) { request in
+            request.requestedScopes = [.email]
+        } onCompletion: { result in
+            do {
+                guard let identity = try result.get().credential as? ASAuthorizationAppleIDCredential,
+                      let data = identity.authorizationCode,
+                      let code = String(data: data, encoding: .utf8) else {
+                    error = "Try signing in with Apple again."
+                    return
+                }
+                onCode(code)
+            } catch let issue as ASAuthorizationError where issue.code == .canceled {
+                return
+            } catch { self.error = error.localizedDescription }
+        }
+        .signInWithAppleButtonStyle(.white)
+        .frame(height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
+    }
+}
+
+struct AccountSheet: View {
+    @ObservedObject var app: AppState
+    let action: AccountAction
+    @State var email: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var code = ""
+    @State private var sent = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var confirmDelete = false
+    @State private var appleCode: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if action == .delete {
+                        BoothMessage(text: "Permanently delete \(email), all your events, QR links and song requests. This cannot be undone.", warning: true)
+                        if app.profile?.apple == true {
+                            Text("Confirm your Apple identity to continue.")
+                            AppleAccountButton(error: $error) { value in
+                                appleCode = value
+                                confirmDelete = true
+                            }
+                        } else {
+                            SecureField("Current password", text: $password)
+                                .textContentType(.password).modifier(BoothField())
+                            Button("Delete Account", role: .destructive) { confirmDelete = true }
+                                .disabled(password.isEmpty).frame(minHeight: 44)
+                        }
+                    } else if sent {
+                        BoothMessage(text: "Check \(email) for instructions. Your 8-digit code expires in 10 minutes.")
+                        TextField("Verification code", text: $code)
+                            .keyboardType(.numberPad).textContentType(.oneTimeCode).modifier(BoothField())
+                        SecureField("New password", text: $password)
+                            .textContentType(.newPassword).modifier(BoothField())
+                        SecureField("Confirm password", text: $confirmation)
+                            .textContentType(.newPassword).modifier(BoothField())
+                        BoothMessage(text: "Use at least 12 characters.")
+                        Button(action.title) { submit() }
+                            .buttonStyle(BoothButtonStyle(prominent: true))
+                            .disabled(code.count != 8 || password.isEmpty || confirmation.isEmpty)
+                        Button("Resend code") { submit(resend: true) }.frame(minHeight: 44)
+                        Button("Change email") { sent = false; code = ""; error = nil }.frame(minHeight: 44)
+                    } else {
+                        BoothMessage(text: "We’ll send a verification code to your email address.")
+                        TextField("Email address", text: $email)
+                            .textContentType(.emailAddress).keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().modifier(BoothField())
+                        Button("Send Code") { submit() }
+                            .buttonStyle(BoothButtonStyle(prominent: true)).disabled(email.isEmpty)
+                    }
+                    if busy { ProgressView() }
+                    if let error { BoothMessage(text: error, warning: true) }
+                }
+                .padding(24).disabled(busy)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(action.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .boothSheet()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+            }
+            .confirmationDialog("Permanently delete your DJ account and all events?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete Permanently", role: .destructive) { submit() }
+            }
+        }
+        .interactiveDismissDisabled(busy)
+    }
+
+    private func submit(resend: Bool = false) {
+        guard !busy else { return }
+        error = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if action == .delete {
+                    let proof = appleCode.map { ["code": $0] } ?? ["password": password]
+                    try await app.deleteAccount(proof: proof)
+                } else if !sent || resend {
+                    try await app.api.sendCode(email: email, purpose: action.rawValue)
+                    code = ""
+                    sent = true
+                    return
+                } else {
+                    guard password == confirmation else { error = "Passwords don’t match."; return }
+                    let result = try await app.api.verifyAccount([
+                        "email": email, "purpose": action.rawValue, "code": code, "password": password
+                    ])
+                    try app.accept(result)
+                }
+                dismiss()
+            } catch { self.error = error.localizedDescription }
         }
     }
 }

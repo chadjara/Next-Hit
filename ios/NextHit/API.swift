@@ -78,6 +78,18 @@ struct NextHitAPI {
         try await request("sign-in", method: "POST", body: ["email": email, "accessKey": accessKey])
     }
 
+    func sendCode(email: String, purpose: String) async throws {
+        let _: Confirmation = try await request("account/code", method: "POST", body: ["email": email, "purpose": purpose])
+    }
+
+    func verifyAccount(_ fields: [String: String], apple: Bool = false) async throws -> SignInResult {
+        try await request(apple ? "account/apple" : "account/verify", method: "POST", body: fields)
+    }
+
+    func deleteAccount(token: String, proof: [String: String]) async throws {
+        let _: Confirmation = try await request("account/delete", method: "POST", token: token, body: proof)
+    }
+
     func signOut(token: String) async throws {
         let _: Confirmation = try await request("sign-out", method: "POST", token: token)
     }

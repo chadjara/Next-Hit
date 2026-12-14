@@ -11,6 +11,6 @@
     "database_id": "00000000-0000-4000-8000-000000000000",
     "migrations_dir": "migrations"
   }],
-  "vars": { "EVENT_REQUEST_CAP": "150", "GUEST_RATE_PER_MINUTE": "8" },
+  "vars": { "ACCOUNT_FROM": "Next Hit <accounts@cjaratech.com>", "EVENT_REQUEST_CAP": "150", "GUEST_RATE_PER_MINUTE": "8" },
   "triggers": { "crons": ["* * * * *"] }
 }

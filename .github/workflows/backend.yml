@@ -28,6 +28,39 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           AUTH_PEPPER: ${{ secrets.NEXT_HIT_AUTH_PEPPER }}
           WRANGLER_SEND_METRICS: 'false'
         run: bash scripts/deploy.sh
+
+  account-readiness:
+    if: github.ref == 'refs/heads/codex/dj-accounts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check account bindings on the live Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
+          const url = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/next-hit-pilot/settings';
+          const response = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, redirect: 'error' });
+          if (!response.ok) throw Error('Cloudflare settings check returned ' + response.status);
+          const { result } = await response.json();
+          for (const name of ['ACCOUNT_FROM','RESEND_API_KEY','APPLE_TEAM_ID','APPLE_KEY_ID','APPLE_PRIVATE_KEY']) {
+            const binding = result.bindings.find(b => b.name === name);
+            console.log('Worker binding', name, !binding ? 'missing' : binding.type === 'secret_text' ? 'secret' : 'variable');
+          }
+          JS
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Next Hit distribution profile for Apple sign-in
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: node ios/account-profile.mjs "$RUNNER_TEMP/next-hit.mobileprovision"

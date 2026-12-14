@@ -1,3 +1,4 @@
+import { emailAccount, appleAccount, removeAccount } from "./accounts.mjs";
 import { cleanup, Store } from "./store.mjs";
 import { cleanupDue, flushDueAlerts, pushEnabled, queueAlert } from "./push.mjs";
 import { APIError, guestToken, input, invalid, songStatuses, uuid } from "./validation.mjs";
@@ -53,9 +54,15 @@ async function djAPI(store, request, route) {
     return json(await store.signIn(await input(request)));
   }
 
+  if (method === "POST") {
+    if (route === "account/code" || route === "account/verify")
+      return json(await emailAccount(store, await input(request), route === "account/code"));
+    if (route === "account/apple") return json(await appleAccount(store, await input(request)));
+  }
   const dj = await store.auth();
+  if (route === "account/delete" && method === "POST") return json(await removeAccount(store, dj, await input(request)));
   if (route === "me") {
-    if (method === "GET") return json({ email: dj.email, alerts: dj.alerts });
+    if (method === "GET") return json({ email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts });
     if (method === "PATCH") return json(await store.preferences(dj, (await input(request)).alerts));
     throw wrongMethod("GET, PATCH");
   }
