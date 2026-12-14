@@ -66,6 +66,7 @@ struct SignInScreen: View {
     @State private var error: String?
     @FocusState private var focus: Field?
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showingPassword = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private enum Field { case email, key }
@@ -78,20 +79,25 @@ struct SignInScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                BoothBrand()
-                    .padding(.vertical, 28)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(alignment: .trailing) {
-                        if typeSize < .xxLarge {
-                            Vinyl(diameter: 162)
-                                .offset(x: 46, y: 15)
-                                .allowsHitTesting(false)
+                HStack(spacing: 10) {
+                    BoothBrand().layoutPriority(1)
+                    if typeSize < .xxLarge {
+                        GeometryReader { area in
+                            let diameter = min(area.size.width, 148)
+                            Vinyl(diameter: diameter)
+                                .position(x: area.size.width - diameter / 2,
+                                          y: area.size.height - diameter * 0.08)
                         }
+                        .frame(height: 92)
+                        .clipped()
+                    } else {
+                        Spacer(minLength: 0)
                     }
-                    .clipped()
-                    .overlay(alignment: .bottom) { Rectangle().fill(Booth.line).frame(height: 1) }
+                }
+                .frame(minHeight: 92)
+                .overlay(alignment: .bottom) { Rectangle().fill(Booth.line).frame(height: 1) }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("DJ sign in")
+                    Text("DJ sign-in")
                         .font(Booth.type(30, relativeTo: .largeTitle, strong: true))
                         .tracking(-0.8)
                         .accessibilityAddTraits(.isHeader)
@@ -102,7 +108,7 @@ struct SignInScreen: View {
                     FieldLabel("Email address")
                     HStack(spacing: 12) {
                         fieldIcon("envelope")
-                        TextField("Email address", text: $email, prompt: Text("dj@example.com").foregroundStyle(Booth.muted))
+                        TextField("Email address", text: $email, prompt: Text(verbatim: "dj@example.com").foregroundStyle(Booth.muted))
                             .keyboardType(.emailAddress)
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
@@ -118,8 +124,9 @@ struct SignInScreen: View {
                     HStack(spacing: 12) {
                         fieldIcon("lock")
                         Group {
-                            if showingPassword { TextField("Password", text: $key) }
-                            else { SecureField("Password", text: $key) }
+                            let prompt = Text("Enter password").foregroundStyle(Booth.muted)
+                            if showingPassword { TextField("Password", text: $key, prompt: prompt) }
+                            else { SecureField("Password", text: $key, prompt: prompt) }
                         }
                         .textContentType(.password)
                         .textInputAutocapitalization(.never)
@@ -143,7 +150,7 @@ struct SignInScreen: View {
                 }
                 if let error { BoothMessage(text: error, warning: true) }
                 Button(action: signIn) {
-                    if busy { ProgressView().tint(Booth.accentInk).accessibilityLabel("Signing in") }
+                    if busy { ProgressView().tint(Booth.accent).accessibilityLabel("Signing in") }
                     else {
                         HStack(spacing: 10) {
                             Text("Sign In")
@@ -165,8 +172,6 @@ struct SignInScreen: View {
             if phase != .active { showingPassword = false }
         }
     }
-
-    @Environment(\.scenePhase) private var scenePhase
 
     private func fieldIcon(_ name: String) -> some View {
         Image(systemName: name).foregroundStyle(Booth.muted)

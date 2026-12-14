@@ -37,19 +37,20 @@ struct BoothButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 12 : 15, style: .continuous)
+        let primaryFill = enabled ? Booth.accent : Color(rgb: 0x2C4037)
         configuration.label
             .font(Booth.type(compact ? 14 : 16, relativeTo: compact ? .subheadline : .body, strong: true))
-            .foregroundStyle(prominent ? Booth.accentInk : Booth.ink)
+            .foregroundStyle(enabled ? (prominent ? Booth.accentInk : Booth.ink) : Booth.muted)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, compact ? 8 : 12)
             .padding(.horizontal, compact ? 14 : 16)
             .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 44 : 54)
-            .background(prominent ? Booth.accent : Booth.field, in: shape)
+            .background(prominent ? primaryFill : Booth.field, in: shape)
             .overlay {
                 if !prominent { shape.strokeBorder(Booth.line) }
             }
-            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.48)
+            .opacity(configuration.isPressed ? 0.72 : 1)
             .contentShape(shape)
     }
 }

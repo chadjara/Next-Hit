@@ -211,6 +211,7 @@ struct CreateEventView: View {
     @State private var duration = 24
     @State private var saving = false
     @State private var savedDraft: EventSummary?
+    @State private var showOpeningError = false
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -242,7 +243,7 @@ struct CreateEventView: View {
                     VStack(spacing: 12) {
                         Button { Task { await create(openNow: true) } } label: {
                             if saving {
-                                ProgressView().tint(Booth.accentInk).accessibilityLabel("Saving event")
+                                ProgressView().tint(Booth.accent).accessibilityLabel("Saving event")
                             } else {
                                 Text("Create & Open Requests")
                             }
@@ -273,7 +274,7 @@ struct CreateEventView: View {
                 }
             }
             .interactiveDismissDisabled(saving)
-            .alert("Event saved", isPresented: Binding(get: { savedDraft != nil }, set: { _ in })) {
+            .alert("Event saved", isPresented: $showOpeningError) {
                 Button("View Queue") {
                     if let savedDraft { finish(savedDraft) }
                 }
@@ -318,6 +319,7 @@ struct CreateEventView: View {
                     // A lost response may still have started the timer. Never create a duplicate event.
                     app.handleAuthError(error)
                     savedDraft = draft
+                    showOpeningError = true
                 }
             } else {
                 finish(draft)

@@ -54,6 +54,7 @@ final class NextHitTests: XCTestCase {
 #if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import UIKit
+import PDFKit
 
 final class NextHitScreenTests: XCTestCase {
     // Render the presentation views directly. No device credentials, API calls or live QR links.
@@ -83,7 +84,18 @@ final class NextHitScreenTests: XCTestCase {
         contents.read("c")
         contents.read("d")
 
+        let code = try XCTUnwrap(GuestQR.image(for: url))
+        let posterURL = try GuestQR.printable(for: live, image: code)
+        let page = try XCTUnwrap(PDFDocument(url: posterURL)?.page(at: 0))
+        let poster = page.thumbnail(of: CGSize(width: 1224, height: 1584), for: .mediaBox)
+        let printPreview = XCTAttachment(data: try XCTUnwrap(poster.pngData()), uniformTypeIdentifier: "public.png")
+        printPreview.name = "NextHit-poster.png"
+        printPreview.lifetime = .keepAlways
+        add(printPreview)
+
         let app = AppState()
+        try await capture("song", SongActions(song: songs[0], onStatus: { _ in }))
+        try await capture("empty", NavigationStack { EventListContent(events: [], onCreate: {}) })
         try await capture("sign-in", SignInScreen(app: app))
         try await capture("events", NavigationStack {
             EventListContent(events: [live, draft, closed], onCreate: {})

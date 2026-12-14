@@ -51,7 +51,8 @@ struct QueueScreen: View {
                              onSong: { song in
                                  model.markRead(song.id)
                                  sheet = .song(song.id)
-                             }, onMark: mark)
+                             }, onMark: mark, onAlerts: { sheet = .alerts },
+                             onClose: { confirmingClose = true })
             } else if model.stale {
                 VStack(spacing: 18) {
                     Image(systemName: "wifi.exclamationmark").font(.largeTitle)
@@ -69,27 +70,6 @@ struct QueueScreen: View {
         .boothSheet()
         .navigationTitle("Queue")
         .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            if let event = model.event {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Event Alerts", systemImage: "bell") { sheet = .alerts }
-                        Button("Guest Link & QR", systemImage: "qrcode") { sheet = .share }
-                        if event.state == .open {
-                            Divider()
-                            Button("Close Requests", systemImage: "lock", role: .destructive) {
-                                confirmingClose = true
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .disabled(model.saving)
-                    .accessibilityLabel("Event options")
-                }
-            }
-        }
         .onAppear { appeared = true }
         .onDisappear { appeared = false; clearVisibleEvent() }
         .onChange(of: tracking, initial: true) { _, shouldTrack in
@@ -248,12 +228,15 @@ struct QueueContent: View {
     var onShare: () -> Void = {}
     var onSong: (Song) -> Void = { _ in }
     var onMark: (Song, SongStatus) -> Void = { _, _ in }
+    var onAlerts: () -> Void = {}
+    var onClose: () -> Void = {}
     @State private var filter = QueueFilter.all
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         List {
             header
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 .listRowSeparator(.hidden)
                 .boothRow()
             if event.state != .draft {
@@ -275,8 +258,28 @@ struct QueueContent: View {
             }
         }
         .boothList()
+        .listSectionSpacing(8)
         .navigationTitle("Queue")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Event Alerts", systemImage: "bell") { onAlerts() }
+                    Button("Guest Link & QR", systemImage: "qrcode") { onShare() }
+                    if event.state == .open {
+                        Divider()
+                        Button("Close Requests", systemImage: "lock", role: .destructive) {
+                            onClose()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(saving)
+                .accessibilityLabel("Event options")
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if stale || failure != nil {
                 VStack(alignment: .leading, spacing: 5) {
@@ -296,7 +299,11 @@ struct QueueContent: View {
                 EventStatus(phase: .draft)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack { EventStatus(phase: event.state); Spacer(minLength: 10); guestCodeButton }
+                    HStack {
+                        EventStatus(phase: event.state).fixedSize()
+                        Spacer(minLength: 10)
+                        guestCodeButton.fixedSize()
+                    }
                     VStack(alignment: .leading, spacing: 10) { EventStatus(phase: event.state); guestCodeButton }
                 }
             }
@@ -316,7 +323,10 @@ struct QueueContent: View {
                 }
                 .buttonStyle(BoothButtonStyle())
             } else if let cutoff = event.closesAt {
-                Label("\(event.state == .open ? "Closes" : "Queue available until") \(cutoff.cutoffLabel)", systemImage: "clock")
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "clock").accessibilityHidden(true)
+                    Text("\(event.state == .open ? "Closes" : "Queue available until") \(cutoff.cutoffLabel)")
+                }
                     .font(Booth.type(14, relativeTo: .subheadline).monospacedDigit())
                     .foregroundStyle(Booth.muted)
             }
@@ -324,7 +334,7 @@ struct QueueContent: View {
         .disabled(saving)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.top, event.state == .draft ? 24 : 8)
-        .padding(.bottom, 12)
+        .padding(.bottom, event.state == .draft ? 12 : 0)
     }
 
     private var guestCodeButton: some View {
@@ -372,7 +382,7 @@ struct QueueContent: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.top, 8)
         .padding(.bottom, contents.songs.isEmpty ? 12 : 0)
         .background(Booth.background)
         .overlay(alignment: .bottom) { Rectangle().fill(Booth.line).frame(height: 0.5) }
@@ -469,9 +479,11 @@ struct QueueRow: View {
                         .lineLimit(size.isAccessibilitySize ? 3 : 1)
                 }
                 HStack(spacing: 10) {
-                    Label(song.status.label, systemImage: song.status.icon)
-                        .labelStyle(.titleAndIcon)
-                        .foregroundStyle(song.status == .next ? Booth.accent : Booth.muted)
+                    HStack(spacing: 5) {
+                        Image(systemName: song.status.icon)
+                        Text(song.status.label)
+                    }
+                    .foregroundStyle(song.status == .next ? Booth.accent : Booth.muted)
                     if !song.links.isEmpty { Image(systemName: "link").foregroundStyle(Booth.muted) }
                     if !size.isAccessibilitySize { newBadge }
                 }
@@ -485,7 +497,7 @@ struct QueueRow: View {
                     .font(Booth.type(15, relativeTo: .subheadline, strong: true).monospacedDigit())
                     .foregroundStyle(song.count > 1 ? Booth.accent : Booth.muted)
                     .padding(.horizontal, 6)
-                    .frame(minWidth: 50, minHeight: 34)
+                    .frame(minWidth: 52, minHeight: 34)
                     .background(song.count > 1 ? Booth.accent.opacity(0.10) : Booth.field,
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .fixedSize()
@@ -493,7 +505,7 @@ struct QueueRow: View {
                 Image(systemName: "ellipsis").foregroundStyle(Booth.muted)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 7)
         .frame(minHeight: 52, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
