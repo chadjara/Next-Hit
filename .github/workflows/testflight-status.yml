@@ -1,0 +1,61 @@
+name: Check internal TestFlight status
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Next Hit build number
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  status:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check Apple processing and internal availability
+        env:
+          BUILD_NUMBER: ${{ inputs.build }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { sign } from 'node:crypto';
+          import { setTimeout as sleep } from 'node:timers/promises';
+          const { BUILD_NUMBER: build, ASC_ISSUER_ID: iss, ASC_KEY_ID: kid, ASC_PRIVATE_KEY: key } = process.env;
+          if (!/^\d+(\.\d+){0,2}$/.test(build)) throw new Error('Enter a build number.');
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const iat = Math.floor(Date.now() / 1000);
+          const header = encode({ alg: 'ES256', typ: 'JWT', kid });
+          const payload = encode({ iss, iat, exp: iat + 600, aud: 'appstoreconnect-v1', scope: ['GET /v1/builds'] });
+          const input = header + '.' + payload;
+          const signature = sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' });
+          const jwt = input + '.' + signature.toString('base64url');
+          const url = new URL('https://api.appstoreconnect.apple.com/v1/builds');
+          url.search = new URLSearchParams({
+            'filter[app]': '6846204228', 'filter[version]': build, 'filter[preReleaseVersion.platform]': 'IOS',
+            include: 'buildBetaDetail,betaGroups', 'fields[betaGroups]': 'name,isInternalGroup',
+            sort: '-uploadedDate', limit: 1
+          });
+          for (let attempt = 0; attempt < 12; attempt++) {
+            if (attempt) await sleep(30000);
+            const response = await fetch(url, {
+              headers: { authorization: 'Bearer ' + jwt }, redirect: 'error', signal: AbortSignal.timeout(15000)
+            });
+            if (!response.ok) throw new Error('Apple status lookup returned HTTP ' + response.status);
+            const { data, included = [] } = await response.json();
+            const state = included.find(item => item.type === 'buildBetaDetails')?.attributes.internalBuildState;
+            const assigned = included.some(item => item.type === 'betaGroups' &&
+              item.attributes.isInternalGroup && item.attributes.name === 'Personal Testing');
+            const processing = data[0]?.attributes.processingState;
+            console.log('Next Hit', build, processing ?? 'Not listed yet', state ?? 'No internal status yet');
+            if (['INVALID', 'FAILED'].includes(processing)) throw new Error('Apple could not process this build.');
+            if (state && state !== 'PROCESSING') {
+              console.log('Personal Testing linked:', assigned);
+              break;
+            }
+          }
+          JS
