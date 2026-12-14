@@ -24,7 +24,7 @@ async function api(path, method, body, token) {
 test("small iPhone guest flow at 125% text, including draft, confirmation after save, and early closure", async () => {
   assert.ok(browserPath, "Set CHROMIUM_BIN to an installed Chromium executable.");
   const { token } = await api("sign-in", "POST", { email, accessKey: invitation() });
-  const draft = await api("events", "POST", { name: "Harper & Miles", duration: 24 }, token);
+  const draft = await api("events", "POST", { name: "Harper & Miles", duration: 48 }, token);
   const path = new URL(draft.guestURL).pathname;
   const browser = await chromium.launch({ executablePath: browserPath, args: ["--no-sandbox"] });
   try {
@@ -40,14 +40,30 @@ test("small iPhone guest flow at 125% text, including draft, confirmation after 
     await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
     await page.getByRole("heading", { name: "Requests aren’t open yet" }).waitFor();
     assert.equal(await page.getByText(draft.name).count(), 1);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "150%"; });
+    const brand = await page.locator(".brand").boundingBox();
+    const record = await page.locator(".vinyl").boundingBox();
+    assert.ok(brand.x + brand.width <= record.x);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+
+    // Both a guest who returns to the tab and one who taps Check again can use the same QR.
+    const returning = await browser.newPage();
+    await returning.goto(origin + path);
+    await returning.getByRole("heading", { name: "Requests aren’t open yet" }).waitFor();
     await api(`events/${draft.id}/open`, "POST", undefined, token);
-    await page.getByRole("button", { name: "Try again" }).click();
+    await returning.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await returning.getByRole("heading", { name: "Request a song" }).waitFor();
+    await returning.close();
+    await page.getByRole("button", { name: "Check again" }).click();
     await page.getByRole("heading", { name: "Request a song" }).waitFor();
     const send = page.getByRole("button", { name: "Send Request" });
     assert.ok((await send.boundingBox()).height >= 44);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.NEXT_HIT_GUEST_SCREENSHOT) await page.screenshot({ path: process.env.NEXT_HIT_GUEST_SCREENSHOT, fullPage: true });
 
+    await send.click();
+    await page.getByRole("alert").getByText("Enter a song title.").waitFor();
+    await page.getByText("Paste a link", { exact: true }).click();
     await send.click();
     await page.getByRole("alert").getByText("Paste a song link.").waitFor();
     await page.getByLabel("Song link").fill("https://youtu.be/Gs069dndIYk");
@@ -64,15 +80,17 @@ test("small iPhone guest flow at 125% text, including draft, confirmation after 
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
 
     await page.getByRole("button", { name: "Request another song" }).click();
-    await page.getByText("Type a song", { exact: true }).click();
+    assert.ok(await page.getByRole("radio", { name: "Type a song" }).isChecked());
     await page.getByLabel("Song title").fill("September");
     await page.getByLabel("Artist").fill("Earth, Wind & Fire");
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    await page.getByText("“September” is in the DJ’s queue.").waitFor();
     const queue = await api(`events/${draft.id}/queue`, "GET", undefined, token);
     assert.equal(queue.event.requestCount, 2);
     assert.equal(queue.songs[1].title, "September");
     await page.getByRole("button", { name: "Request another song" }).click();
+    await page.getByText("Paste a link", { exact: true }).click();
     await api(`events/${draft.id}/close`, "POST", undefined, token);
     await page.getByLabel("Song link").fill("https://youtu.be/Gs069dndIYk");
     await send.click();

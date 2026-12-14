@@ -14,6 +14,8 @@ const endpoint = token ? `/api/guest/${token}` : null;
 
 let submissionID;
 let pending = false;
+let waiting = false;
+let checking = false;
 
 function mode() {
   return get("choose-song").checked ? "song" : "link";
@@ -39,6 +41,8 @@ function showError(message, field) {
 }
 
 function show(titleText, message, options = {}) {
+  waiting = options.icon === "clock";
+  get("state-icon").setAttribute("href", "#" + (options.icon ?? "note"));
   heading.textContent = titleText;
   pageMessage.textContent = message ?? "";
   pageMessage.hidden = !message;
@@ -50,9 +54,12 @@ function show(titleText, message, options = {}) {
 
 function showClosed(state, focus = false) {
   if (state === "draft") {
-    show("Requests aren’t open yet", "Check back when the DJ opens requests.", { retry: true, focus });
+    retry.querySelector("span").textContent = "Check again";
+    show("Requests aren’t open yet", "You’re in the right place. Once the DJ opens requests, tap Check again to send a song.", {
+      icon: "clock", retry: true, focus
+    });
   } else {
-    show("Requests are closed", "This event is no longer accepting song requests.", { focus });
+    show("Requests are closed", "This event is no longer accepting song requests.", { icon: "lock", focus });
   }
 }
 
@@ -62,7 +69,10 @@ async function load({ focus = false } = {}) {
     else showClosed("closed", focus);
     return;
   }
+  if (checking) return;
+  checking = true;
   retry.disabled = true;
+  retry.querySelector("span").textContent = "Checking…";
   try {
     const response = await fetch(endpoint);
     if (!response.ok) throw new Error();
@@ -75,19 +85,25 @@ async function load({ focus = false } = {}) {
   } catch {
     show("Couldn’t load requests", "Check your connection and try again.", { retry: true, focus });
   } finally {
+    checking = false;
     retry.disabled = false;
+    retry.querySelector("span").textContent = waiting ? "Check again" : "Try again";
   }
 }
 
 for (const radio of form.elements.method) radio.addEventListener("change", syncMode);
 form.addEventListener("input", () => { submissionID = null; showError(""); });
+// Guests who switch back after the DJ opens requests can use the original page.
+document.addEventListener("visibilitychange", () => {
+  if (waiting && document.visibilityState === "visible") void load();
+});
 retry.addEventListener("click", () => void load({ focus: true }));
 another.addEventListener("click", () => {
   form.reset();
   get("add-details").open = false;
   syncMode();
   show("Request a song", null, { open: true });
-  link.focus();
+  title.focus();
 });
 
 form.addEventListener("submit", async event => {
@@ -105,21 +121,23 @@ form.addEventListener("submit", async event => {
   }
   const includeDetails = typed || get("add-details").open;
   submissionID ??= crypto.randomUUID();
+  const songTitle = includeDetails ? title.value.trim() : "";
   const body = JSON.stringify({
     submissionId: submissionID,
     url: typed ? "" : value,
-    title: includeDetails ? title.value : "",
+    title: songTitle,
     artist: includeDetails ? artist.value : ""
   });
   pending = true;
-  send.disabled = true;
-  send.textContent = "Sending…";
+  for (const control of form.elements) control.disabled = true;
+  send.querySelector("span").textContent = "Sending…";
   showError("");
   try {
     const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     const result = await response.json();
     if (response.ok && result.saved === true) {
-      show("Request sent", "Your song is in the DJ’s queue.", { another: true, focus: true });
+      const song = songTitle ? "“" + songTitle + "”" : "Your song";
+      show("Request sent", song + " is in the DJ’s queue.", { icon: "tick", another: true, focus: true });
     } else if (result.code === "draft" || result.code === "closed") {
       showClosed(result.code, true);
     } else {
@@ -129,8 +147,8 @@ form.addEventListener("submit", async event => {
     showError("Couldn’t confirm your request. Check your connection and try again.");
   } finally {
     pending = false;
-    send.disabled = false;
-    send.textContent = "Send Request";
+    for (const control of form.elements) control.disabled = false;
+    send.querySelector("span").textContent = "Send Request";
   }
 });
 

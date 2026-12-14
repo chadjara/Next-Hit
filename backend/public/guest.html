@@ -2,56 +2,94 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#171916">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101313">
   <meta name="robots" content="noindex, nofollow">
   <title>Next Hit · Song requests</title>
   <link rel="icon" href="/mark.png" type="image/png">
-  <link rel="stylesheet" href="/guest.css">
-  <script type="module" src="/guest.js"></script>
+  <link rel="stylesheet" href="/guest.css?v=2">
+  <script type="module" src="/guest.js?v=2"></script>
 </head>
 <body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="note" viewBox="0 0 24 24">
+      <path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="5.5" cy="17.5" rx="3.5" ry="3"/><ellipse cx="17.5" cy="15.5" rx="3.5" ry="3"/>
+    </symbol>
+    <symbol id="link" viewBox="0 0 24 24">
+      <path d="m9.5 14.5 5-5M7 12l-2 2a4.24 4.24 0 0 0 6 6l3.5-3.5M17 12l2-2a4.24 4.24 0 0 0-6-6L9.5 7.5"/>
+    </symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M20 10a8.5 8.5 0 1 0 0 5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="send-icon" viewBox="0 0 24 24"><path d="m21 3-7 18-3-8-8-3zM11 13 21 3"/></symbol>
+  </svg>
   <header class="top">
-    <div class="top-inner">
-      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="brand">Next Hit</span>
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="brand">Next Hit</span>
+    <div class="sleeve" aria-hidden="true">
+      <svg class="vinyl" viewBox="-100 -100 200 200" fill="none" aria-hidden="true">
+        <circle r="99" fill="#181c1c" stroke="#555f5c"/>
+        <g transform="rotate(-12)">
+          <g id="grooves" stroke="#363c3b" stroke-width="1.25">
+            <circle r="93"/><circle r="89"/><circle r="85"/><circle r="81"/><circle r="77"/>
+            <circle r="73"/><circle r="69"/><circle r="65"/><circle r="61"/><circle r="57"/>
+            <circle r="53"/><circle r="49"/><circle r="45"/>
+          </g>
+          <clipPath id="highlights"><path d="M0 0 53-86 91-45ZM0 0-53 86-91 45Z"/></clipPath>
+          <use href="#grooves" clip-path="url(#highlights)" class="glint"/>
+        </g>
+        <circle r="36" fill="#a0eac8"/><circle r="27" stroke="#72b597"/><circle r="6" fill="#101313"/>
+      </svg>
     </div>
   </header>
   <main>
-    <div id="event" class="event" hidden><span aria-hidden="true" class="dot"></span><span id="event-name"></span></div>
-    <section id="request" aria-labelledby="heading">
+    <div id="event" class="event" hidden>
+      <svg class="icon" aria-hidden="true"><use id="state-icon" href="#note"/></svg>
+      <span id="event-name"></span>
+    </div>
+    <section aria-labelledby="heading">
       <h1 id="heading" tabindex="-1">Request a song</h1>
       <p id="page-message" role="status">Checking requests…</p>
-      <button id="retry" class="secondary" type="button" hidden>Try again</button>
+      <button id="retry" class="secondary" type="button" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg><span>Try again</span>
+      </button>
       <form id="form" hidden novalidate>
         <fieldset class="methods">
           <legend class="sr-only">Request method</legend>
-          <input type="radio" id="choose-link" name="method" value="link" checked>
-          <label for="choose-link">Paste a link</label>
-          <input type="radio" id="choose-song" name="method" value="song">
-          <label for="choose-song">Type a song</label>
+          <input type="radio" id="choose-song" name="method" value="song" checked>
+          <label for="choose-song"><svg class="icon" aria-hidden="true"><use href="#note"/></svg>Type a song</label>
+          <input type="radio" id="choose-link" name="method" value="link">
+          <label for="choose-link"><svg class="icon" aria-hidden="true"><use href="#link"/></svg>Paste a link</label>
         </fieldset>
-        <div id="link-fields" class="fields">
+        <div id="song-slot">
+          <div id="song-fields" class="fields">
+            <label for="song-title">Song title</label>
+            <input id="song-title" type="text" maxlength="150" enterkeyhint="next" placeholder="e.g. Get Lucky">
+            <label for="song-artist">Artist <span class="optional">Optional</span></label>
+            <input id="song-artist" type="text" maxlength="120" enterkeyhint="send" placeholder="e.g. Daft Punk">
+          </div>
+        </div>
+        <div id="link-fields" class="fields" hidden>
           <label for="music-link">Song link</label>
           <input id="music-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" maxlength="2048" aria-describedby="services">
-          <p id="services" class="hint">YouTube, Amazon Music, Apple Music, Spotify or Pandora</p>
+          <p id="services" class="hint">Spotify, Apple Music, YouTube, Amazon Music or Pandora</p>
           <details id="add-details">
-            <summary>Add title and artist <span class="optional">Optional</span></summary>
+            <summary><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Add title and artist <span class="optional">Optional</span></summary>
             <div id="detail-slot"></div>
           </details>
         </div>
-        <div id="song-slot" hidden></div>
-        <div id="song-fields" class="fields">
-          <label for="song-title">Song title</label>
-          <input id="song-title" type="text" maxlength="150" placeholder="Include the version if you know it">
-          <label for="song-artist">Artist <span class="optional">Optional</span></label>
-          <input id="song-artist" type="text" maxlength="120" placeholder="Artist name">
-        </div>
         <p id="form-error" class="error" role="alert" hidden></p>
-        <button id="send" type="submit">Send Request</button>
+        <button id="send" type="submit">
+          <svg class="icon" aria-hidden="true"><use href="#send-icon"/></svg>
+          <span>Send Request</span>
+        </button>
         <p class="footnote">The DJ decides what plays.</p>
       </form>
-      <button id="another" class="secondary" type="button" hidden>Request another song</button>
+      <button id="another" type="button" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Request another song
+      </button>
     </section>
     <noscript>Enable JavaScript to send a song request.</noscript>
   </main>

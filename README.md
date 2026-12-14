@@ -1,6 +1,14 @@
 # Next Hit
 
-Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone pilot contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It uses no streaming APIs or audio playback.
+Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It uses no streaming APIs or audio playback.
+
+## Running an event
+
+- Sign in with your DJ email and password. Existing access keys still work in the Password field.
+- For a live set, tap **New Event**, choose a request window and tap **Create & Open Requests**. For advance printing, use **Save as Draft**. Guests can scan the same code before and after you tap **Open Requests**. A draft has no running timer.
+- Share **Guest QR** from the queue. Guests can type a song title and optional artist, or switch to **Paste a link**. If they scanned early, they can tap **Check again** or return to the tab after requests open.
+- **All** keeps songs in arrival order. **Waiting** shows pending songs, **Next** shows songs marked Play Next, and **History** shows played and skipped songs. Tap a row for its original links and status actions, or swipe for shortcuts.
+- Use the queue’s **…** menu for alerts or **Close Requests**. Closing early is permanent. The queue remains available to the DJ until the original cutoff.
 
 ## Run locally
 
@@ -15,15 +23,15 @@ npm run invite -- dj@example.com
 npm run dev
 ```
 
-Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. A pilot access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. There is no self-registration.
+Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. An access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. There is no self-registration.
 
-Open `ios/NextHit.xcodeproj` in Xcode 16 or newer and run the **NextHit** scheme on an iPhone simulator. The project defaults to `http://localhost:3000`. Change the app target’s `NEXT_HIT_API_ORIGIN` build setting for an approved HTTPS Worker. Sign in, create an event, and open **Guest Link & QR** to copy the link or share a printable PDF. The localhost URLs are suitable for the simulator and the Mac browser. A second device needs a reachable host and a matching Worker `PUBLIC_ORIGIN`.
+Open `ios/NextHit.xcodeproj` in Xcode 16 or newer and run the **NextHit** scheme on an iPhone simulator. The project defaults to `http://localhost:3000`. Change the app target’s `NEXT_HIT_API_ORIGIN` build setting for an approved HTTPS Worker. Sign in, save a draft, and open **Guest Link & QR** to copy the link or share a printable PDF. The localhost URLs are suitable for the simulator and the Mac browser. A second device needs a reachable host and a matching Worker `PUBLIC_ORIGIN`.
 
 ## D1 and expiration
 
 The migration creates DJ, event, song, and individual request records. Each guest link is scoped to one event. All DJ reads and mutations check the authenticated owner. Requests match by an explicit track ID or a unique, normalized title-and-artist pair. Remixes and live versions keep their qualifiers. Links without a known track ID are treated as opaque, and every original submitted link is retained.
 
-The first **Open Requests** action sets the cutoff from the server clock. Closing early blocks submissions while retaining the DJ queue until that cutoff. The default event cap is 150 accepted requests, configurable up to 250. Defaults are eight accepted requests per IP and event per rolling minute, with a 30-per-IP rolling limit across events. Rate and capacity messages preserve the guest’s entry for a retry. D1 stores a keyed IP digest, without storing the raw IP address.
+Opening requests sets the cutoff from the server clock. **Create & Open Requests** saves a draft and immediately calls the same open action. If the opening response is lost, check the saved queue before retrying. Closing early blocks submissions while retaining the DJ queue until that cutoff. The default event cap is 150 accepted requests, configurable up to 250. Defaults are eight accepted requests per IP and event per rolling minute, with a 30-per-IP rolling limit across events. Rate and capacity messages preserve the guest’s entry for a retry. D1 stores a keyed IP digest, without storing the raw IP address.
 
 One Cron Trigger runs each minute. Every 15 minutes it deletes expired events and cascades to their songs, requests, and alert batches. It also removes expired sessions and old log-in counters. Cutoff enforcement is immediate in the API, independent of cleanup timing. Deletion applies to the live database. Cloudflare backup retention follows Cloudflare’s policy. Draft events have no clock until opened.
 
@@ -45,9 +53,9 @@ For a signed build, enable the Push Notifications capability for the App ID, set
 ## Verification
 
 - `npm test` tests the Worker against an isolated local D1 instance. It covers simultaneous same-name events, account isolation, provider links, idempotent retries, duplicate counts, distinct versions, rate limits and capacity, early closure, all cutoff durations, cleanup using a test clock, and alert preferences and delivery rules with a mock APNs response.
-- With local D1 and the Worker running, `CHROMIUM_BIN=/path/to/chromium npm run test:browser` exercises draft QR access, opening, saving after a lost response, typed entry, and closing in a 320px viewport at 125% text.
-- Swift core tests cover stable row order, the New marker, alert routing and foreground suppression. The portable Swift API client was also exercised against the running Worker.
+- With local D1 and the Worker running, `CHROMIUM_BIN=/path/to/chromium npm run test:browser` exercises draft QR access, tab returns, opening, saving after a lost response, typed entry, and closing in a 320px viewport at 125% text. It also checks the header at 150%.
+- Swift core tests cover stable row order, queue filters, the New marker, alert routing and foreground suppression. The portable Swift API client was also exercised against the running Worker.
 - Run Product → Test on an available small iPhone simulator. In Larger Text settings, enable Larger Accessibility Sizes and repeat the sign-in, create, QR share, queue, and song-action flows. With enough requests to scroll, stop partway down, submit a new song and a repeat from the guest page, then compare the visible row before and after the next update. Verify that a locked phone stops polling and that airplane mode preserves the last queue with a stale message. Decode the shared PDF’s QR using a second camera.
-- The Linux workspace could parse the Swift sources and Xcode project and run the Swift core tests. Building the app in Xcode, checking native layout and scroll position in a simulator, and verifying QR printing and Keychain persistence remain open. A signed iPhone is needed to verify notification permission, real APNs delivery from Cloudflare, foreground suppression, and tap routing end to end.
+- The iPhone simulator workflow builds and runs XCTest on macOS. Its **NextHit-screens** artifact captures sample screens with synthetic data at standard and larger text sizes. A signed iPhone is needed to verify notification permission, real APNs delivery from Cloudflare, foreground suppression, and tap routing end to end.
 
 The original prototype informed the `/r/…` guest URL pattern, provider coverage, and request confirmation flow.
