@@ -1,0 +1,35 @@
+name: Next Hit isolated staging smoke test
+on:
+  push:
+    branches: [codex/next-hit-testflight-stage]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: next-hit-isolated-testflight-staging
+
+jobs:
+  smoke:
+    if: github.repository == 'chadjara/Next-Hit' && github.ref == 'refs/heads/codex/next-hit-testflight-stage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci && npm test
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: Deploy isolated Worker and verify the real cron
+        run: bash scripts/testflight-staging-smoke.sh
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
