@@ -1,5 +1,5 @@
-import { emailAccount, appleAccount, removeAccount } from "./accounts.mjs";
-import { cleanup, Store } from "./store.mjs";
+import { emailAccount, appleAccount, removeAccount, registerAccount, confirmAccount, resendConfirmation, sendDueConfirmations } from "./accounts.mjs";
+import { cleanup, djProfile, Store } from "./store.mjs";
 import { cleanupDue, flushDueAlerts, pushEnabled, queueAlert } from "./push.mjs";
 import { APIError, guestToken, input, invalid, songStatuses, uuid } from "./validation.mjs";
 
@@ -55,20 +55,24 @@ async function djAPI(store, request, route) {
   }
 
   if (method === "POST") {
+    if (route === "account/register") return json(await registerAccount(store, await input(request)), 201);
     if (route === "account/code" || route === "account/verify")
       return json(await emailAccount(store, await input(request), route === "account/code"));
     if (route === "account/apple") return json(await appleAccount(store, await input(request)));
   }
   const dj = await store.auth();
+  if (route === "account/confirm" && method === "POST")
+    return json(djProfile(await confirmAccount(store, dj, await input(request))));
+  if (route === "account/resend" && method === "POST") return json(await resendConfirmation(store, dj));
   if (route === "account/delete" && method === "POST") return json(await removeAccount(store, dj, await input(request)));
   if (route === "me") {
-    if (method === "GET") return json({ email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts });
+    if (method === "GET") return json(djProfile(dj));
     if (method === "PATCH") return json(await store.preferences(dj, (await input(request)).alerts));
     throw wrongMethod("GET, PATCH");
   }
   if (route === "sign-out" && method === "POST") {
     await store.signOut(dj);
-    return noData();
+    return json({ ok: true });
   }
   if (route === "device" && method === "PUT") {
     await store.registerDevice(dj, await input(request));
@@ -118,7 +122,10 @@ export function makeWorker(clock = Date.now) {
     async scheduled(controller, env) {
       const now = clock();
       if (cleanupDue(controller.scheduledTime)) await cleanup(env.DB, now);
-      if (pushEnabled(env)) await flushDueAlerts(env, now, clock);
+      await Promise.all([
+        sendDueConfirmations(env.DB, env, now),
+        pushEnabled(env) ? flushDueAlerts(env, now, clock) : undefined
+      ]);
     }
   };
 }

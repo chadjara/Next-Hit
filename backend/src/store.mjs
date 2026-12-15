@@ -5,7 +5,17 @@ import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, duration
 
 const minute = 60_000;
 const hour = 60 * minute;
+export const accountIdleMs = 365 * 24 * hour;
 const tidy = timestamp => timestamp == null ? null : new Date(timestamp).toISOString();
+export const djProfile = dj => ({
+  email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts,
+  verificationDueAt: tidy(dj.verification_due_at),
+  verificationDeadline: tidy(dj.verification_deadline)
+});
+const activeAccount = `(
+  (verification_deadline IS NOT NULL AND verification_deadline > ?)
+  OR (verification_deadline IS NULL AND (last_active_at IS NULL OR last_active_at > ?))
+)`;
 const unauthorized = () => new APIError(401, "unauthorized", "Sign in to continue.");
 export const missing = () => new APIError(404, "not_found", "This event is unavailable.");
 const closed = {
@@ -116,25 +126,34 @@ export class Store {
 
   async session(dj, hash) {
     const token = randomToken();
-    const expiry = this.now + 30 * 24 * hour;
+    const now = this.now;
+    const expiry = now + 30 * 24 * hour;
     const session = await this.query(`
       INSERT INTO sessions (id, dj_id, expires_at)
-      SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ?
+      SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ? AND ${activeAccount}
       RETURNING id
-    `, await digest(token), expiry, dj.id, hash).first();
+    `, await digest(token), expiry, dj.id, hash, now, now - accountIdleMs).first();
     if (!session) throw new APIError(401, "bad_credentials", "Check your email and password.");
-    return { token, dj: { email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts } };
+    await this.touch(dj.id, now);
+    return { token, dj: djProfile(dj) };
   }
 
   async auth() {
     const token = this.request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
     if (!token) throw unauthorized();
+    const now = this.now;
     const session = await this.query(`
-      SELECT s.id AS session_id, d.id AS id, d.email, d.alerts, d.apple_id, d.access_hash
-      FROM sessions s JOIN djs d ON d.id = s.dj_id WHERE s.id = ? AND s.expires_at > ?
-    `, await digest(token), this.now).first();
+      SELECT s.id AS session_id, d.*
+      FROM sessions s JOIN djs d ON d.id = s.dj_id
+      WHERE s.id = ? AND s.expires_at > ? AND ${activeAccount}
+    `, await digest(token), now, now, now - accountIdleMs).first();
     if (!session) throw unauthorized();
+    if (session.last_active_at !== now) await this.touch(session.id, now);
     return session;
+  }
+
+  async touch(id, now) {
+    await this.query("UPDATE djs SET last_active_at=? WHERE id=? AND (last_active_at IS NULL OR last_active_at<?)", now, id, now).run();
   }
 
   async signOut(dj) {
@@ -144,7 +163,7 @@ export class Store {
   async preferences(dj, preference) {
     if (!alerts.has(preference)) throw invalid("Select a notification preference.");
     await this.query("UPDATE djs SET alerts = ? WHERE id = ?", preference, dj.id).run();
-    return { email: dj.email, apple: !!dj.apple_id, alerts: preference };
+    return djProfile({ ...dj, alerts: preference });
   }
 
   async registerDevice(dj, fields) {
@@ -300,6 +319,8 @@ export class Store {
 export async function cleanup(db, now) {
   await db.batch([
     db.prepare("DELETE FROM account_codes WHERE expires_at <= ?").bind(now),
+    db.prepare("DELETE FROM djs WHERE verification_deadline <= ?").bind(now),
+    db.prepare("DELETE FROM djs WHERE verification_deadline IS NULL AND last_active_at <= ?").bind(now - accountIdleMs),
     db.prepare("DELETE FROM events WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM login_limits WHERE bucket < ?").bind(Math.floor(now / (10 * minute)))

@@ -29,12 +29,112 @@ export function credential(env, key, stored) {
   return stored.startsWith("v1:") ? passwordHash(env, key, stored.split(":")[1]) : accessHash(env.AUTH_PEPPER, "pilot", key);
 }
 
+const day = 24 * 60 * minute;
+
+function emailAddress(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length > 254 || !/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email))
+    throw invalid("Enter a valid email address.");
+  return email;
+}
+
+function checkPassword(password) {
+  if (typeof password !== "string" || password.length < 12 || password.length > 128 || password !== password.trim())
+    throw invalid("Use 12–128 characters with no spaces at either end.");
+}
+
+export async function registerAccount(store, fields) {
+  const email = emailAddress(fields.email);
+  checkPassword(fields.password);
+  await limit(store, await store.ip("signup"), 6);
+  await limit(store, "signup-global", 120);
+  const now = store.now;
+  const hash = await passwordHash(store.env, fields.password);
+  const dj = await store.query(`INSERT INTO djs (
+    id,email,access_hash,last_active_at,verification_due_at,verification_deadline,
+    verification_generation,verification_next_at
+  ) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING *`,
+    crypto.randomUUID(), email, hash, now, now + day, now + 7 * day,
+    crypto.randomUUID(), now + day).first();
+  if (!dj) throw new APIError(409, "account_exists", "Sign in or use Forgot Password for this email.");
+  return store.session(dj, hash);
+}
+
+async function confirmationCode(env, generation) {
+  const value = await accessHash(env.AUTH_PEPPER, "email-confirmation", generation);
+  const bytes = Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), x => x.charCodeAt(0));
+  const number = new DataView(bytes.buffer).getBigUint64(0);
+  return String(number % 100000000n).padStart(8, "0");
+}
+
+export async function confirmAccount(store, dj, fields) {
+  if (!dj.verification_deadline || !dj.verification_generation ||
+      store.now < dj.verification_due_at || typeof fields.code !== "string" || !/^\d{8}$/.test(fields.code)) throw denied();
+  await limit(store, await store.ip("confirmation"), 15);
+  const attempt = await store.query(`UPDATE djs SET verification_attempts=verification_attempts+1
+    WHERE id=? AND verification_generation=? AND verification_deadline>? AND verification_attempts<5
+    RETURNING verification_generation`, dj.id, dj.verification_generation, store.now).first();
+  if (!attempt || await confirmationCode(store.env, attempt.verification_generation) !== fields.code) throw denied();
+  const confirmed = await store.query(`UPDATE djs SET verification_due_at=NULL,
+    verification_deadline=NULL, verification_generation=NULL, verification_next_at=NULL,
+    verification_attempts=0, last_active_at=MAX(last_active_at, ?)
+    WHERE id=? AND verification_generation=? AND verification_deadline>? RETURNING *`,
+    store.now, dj.id, attempt.verification_generation, store.now).first();
+  if (!confirmed) throw denied();
+  return confirmed;
+}
+
+export async function resendConfirmation(store, dj) {
+  if (!store.env.RESEND_API_KEY || !store.env.ACCOUNT_FROM) throw unavailable();
+  if (!dj.verification_deadline || store.now < dj.verification_due_at)
+    throw invalid("You can resend after the first verification email is due.");
+  await limit(store, await store.ip("confirmation-resend"), 8);
+  await limit(store, "confirmation-resend:" + dj.id, 1);
+  // Keep the first automatic send (including retries) intact until delivered.
+  const queued = await store.query(`UPDATE djs SET verification_generation=?,
+    verification_next_at=?, verification_attempts=0
+    WHERE id=? AND verification_deadline>? AND verification_next_at IS NULL RETURNING id`,
+    crypto.randomUUID(), store.now, dj.id, store.now).first();
+  if (!queued) throw invalid("A verification email is already queued.");
+  return { ok: true };
+}
+
+export async function sendDueConfirmations(db, env, now) {
+  if (!env.RESEND_API_KEY || !env.ACCOUNT_FROM) return;
+  const { results } = await db.prepare(`SELECT id FROM djs
+    WHERE verification_next_at<=? AND verification_deadline>?
+    ORDER BY verification_next_at LIMIT 10`).bind(now, now).all();
+  await Promise.all(results.map(async ({ id }) => {
+    // Claim before sending; a failed provider call is eligible again in 15 minutes.
+    const row = await db.prepare(`UPDATE djs SET verification_next_at=?
+      WHERE id=? AND verification_next_at<=? AND verification_deadline>?
+      RETURNING email, verification_generation`).bind(now + 15 * minute, id, now, now).first();
+    if (!row) return;
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json",
+          "Idempotency-Key": "next-hit-verify/" + row.verification_generation },
+        body: JSON.stringify({ from: env.ACCOUNT_FROM, to: [row.email], subject: "Verify your Next Hit email",
+          text: "Your Next Hit verification code is " + await confirmationCode(env, row.verification_generation) +
+          ". Enter it in the app before your verification deadline. If you didn’t sign up, ignore this email." }),
+        signal: AbortSignal.timeout(7000)
+      });
+      if (!response.ok) throw unavailable();
+    } catch {
+      console.warn("Could not send a Next Hit verification email; will retry");
+      return;
+    }
+    await db.prepare(`UPDATE djs SET verification_next_at=NULL
+      WHERE id=? AND verification_generation=?`).bind(id, row.verification_generation).run();
+  }));
+}
+
 export async function emailAccount(store, fields, send) {
   const { env, now } = store;
-  const email = typeof fields.email === "string" ? fields.email.trim().toLowerCase() : "";
+  const email = emailAddress(fields.email);
   const { purpose, password } = fields;
-  if (email.length > 254 || !/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw invalid("Enter a valid email address.");
-  if (!["register", "reset"].includes(purpose)) throw invalid("Choose an account action.");
+  if (purpose !== "reset") throw invalid("Use Create Account to sign up.");
   const address = await accessHash(env.AUTH_PEPPER, "address", email);
   const proof = code => accessHash(env.AUTH_PEPPER, purpose, address + ":" + code);
   if (send) {
@@ -49,11 +149,9 @@ export async function emailAccount(store, fields, send) {
       WHERE account_codes.expires_at <= ? RETURNING proof`, address, hash, now + 10 * minute, now + 9 * minute).first();
     if (!inserted) throw limited();
     const existing = await store.query("SELECT apple_id FROM djs WHERE email=?", email).first();
-    const action = purpose === "register" ? "create your account" : "reset your password";
     const text = existing?.apple_id ? "Use Sign in with Apple for this Next Hit account."
-      : existing && purpose === "register" ? "You already have a Next Hit account. Sign in or choose Forgot Password."
-      : !existing && purpose === "reset" ? "There is no Next Hit account for this email. Choose Create Account to register."
-      : `Use ${code} to ${action}. This code expires in 10 minutes.`;
+      : !existing ? "There is no Next Hit account for this email. Choose Create Account to register."
+      : `Use ${code} to reset your password. This code expires in 10 minutes.`;
     try {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST", headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
@@ -69,8 +167,7 @@ export async function emailAccount(store, fields, send) {
     return { ok: true };
   }
 
-  if (typeof password !== "string" || password.length < 12 || password.length > 128 || password !== password.trim())
-    throw invalid("Use 12–128 characters with no spaces at either end.");
+  checkPassword(password);
   if (typeof fields.code !== "string" || !/^\d{8}$/.test(fields.code)) throw denied();
   await limit(store, await store.ip("verify"), 15);
   const record = await store.query(`UPDATE account_codes SET attempts=attempts+1 WHERE address_hash=? AND
@@ -79,15 +176,13 @@ export async function emailAccount(store, fields, send) {
   const hash = await passwordHash(env, password);
   const valid = "SELECT 1 FROM account_codes WHERE address_hash=? AND proof=? AND expires_at>?";
   const args = [address, record.proof, store.now];
-  const change = purpose === "register"
-    ? store.query(`INSERT OR IGNORE INTO djs(id,email,access_hash) SELECT ?,?,? WHERE EXISTS (${valid})`,
-        crypto.randomUUID(), email, hash, ...args)
-    : store.query(`UPDATE djs SET access_hash=? WHERE email=? AND apple_id IS NULL AND EXISTS (${valid})`,
-        hash, email, ...args);
+  const change = store.query(`UPDATE djs SET access_hash=? WHERE email=? AND apple_id IS NULL
+    AND (verification_deadline IS NULL OR verification_deadline>?) AND EXISTS (${valid})`,
+      hash, email, store.now, ...args);
   const [result] = await store.db.batch([change,
     store.query("DELETE FROM account_codes WHERE address_hash=? AND proof=?", address, record.proof)]);
   if (!result.meta.changes) throw denied();
-  const dj = await store.query("SELECT id,email,alerts FROM djs WHERE email=?", email).first();
+  const dj = await store.query("SELECT * FROM djs WHERE email=?", email).first();
   return store.session(dj, hash);
 }
 

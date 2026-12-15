@@ -4,7 +4,9 @@ Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song req
 
 ## DJ accounts
 
-Choose **Create Account**, enter an email address, then enter the 8-digit code and a password (12–128 characters). Codes expire after 10 minutes or five guesses. Resend after one minute. **Forgot Password?** follows the same steps and signs out other devices. A reset can replace an invite key. Apple accounts use **Continue with Apple** for both signup and sign-in. Accounts never merge by email.
+Choose **Create Account** and enter an email and a password (12–128 characters). DJs can open requests immediately. The Worker queues the first verification email 24 hours later; the account and its events are deleted if the email is still unverified after seven days. A resend replaces the previous code, not the deadline. Verified DJs are deleted after 365 days without authenticated DJ activity; guest scans and requests do not count. Existing DJs receive a full year when the migration runs.
+
+**Forgot Password?** uses a separate 8-digit code that expires after 10 minutes or five guesses and signs out other devices on reset. Resetting a password doesn’t confirm an account or extend its verification deadline. Apple accounts use **Continue with Apple**; accounts never merge by email.
 
 In **Settings → Delete Account**, confirm the password or authenticate again with the same Apple account, then confirm permanent deletion. This removes sessions, devices, events, guest links, requests and queues. Apple authorization is revoked during deletion.
 
@@ -13,7 +15,7 @@ In **Settings → Delete Account**, confirm the password or authenticate again w
 1. The sender is `Next Hit <accounts@cjaratech.com>` in `backend/wrangler.jsonc`. On Cloudflare Worker `next-hit-pilot`, set `RESEND_API_KEY` as an encrypted secret with sending permission limited to `cjaratech.com`.
 2. Enable Sign in with Apple for `com.cjaratech.nexthit` in Apple Developer. Create a Sign in with Apple key for that primary App ID. The backend workflow reads `APPLE_TEAM_ID` from the original signing profile. Save `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (the complete multiline .p8) as encrypted Worker secrets. The App Store Connect upload key is a separate credential.
 3. The archive script fetches the active `Next Hit App Store Apple Sign In` profile from Apple and checks its team, certificate and entitlement against the original signing identity in `IOS_PROVISIONING_PROFILE_BASE64`. For manual builds set `NEXT_HIT_APPLE=YES` and use `NextHit/Apple.entitlements` with the appropriate signed profile.
-4. Apply migrations through `0003_accounts.sql` and deploy the Worker before releasing the iOS update. Keep the existing AUTH_PEPPER. Check the production sender, reset, Apple sign-in and deletion using disposable accounts. Never commit secrets or include codes in logs.
+4. On an isolated Worker and D1 database, apply migrations through `0004_account_lifecycle.sql` and verify one real scheduled invocation and email delivery before releasing the iOS update. Check the sender, reset, Apple sign-in and deletion using test accounts. Review the account deletion policy and backup the live D1 database before applying the migration and deploying the Worker. Keep the existing production AUTH_PEPPER. Never commit secrets or include codes in logs.
 
 Local development uses the same names including `APPLE_TEAM_ID` in ignored `backend/.dev.vars`. Automated tests mock Resend and Apple's token, keys and revocation endpoints.
 
