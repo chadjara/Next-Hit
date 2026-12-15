@@ -57,24 +57,54 @@ JS
 # No mail or Apple credentials are provided. Real email delivery is a separate gate.
 npx --no-install wrangler d1 migrations apply "$stage" --remote --config "$config"
 npx --no-install wrangler deploy --config "$config" --secrets-file "$scratch/secrets.json"
-curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$origin/" >/dev/null
 
 node --input-type=module - "$origin" "$scratch/secrets.json" "$scratch/fixture.json" <<'JS'
 import assert from "node:assert/strict";
 import {randomUUID,randomBytes} from "node:crypto";
 import {readFileSync,writeFileSync} from "node:fs";
+import {setTimeout as wait} from "node:timers/promises";
 const [origin, secrets, fixture] = process.argv.slice(2);
 const key = JSON.parse(readFileSync(secrets)).STAGE_SMOKE_KEY;
+if (typeof key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(key)) {
+  throw new Error("The staging smoke credential is invalid.");
+}
+
+async function waitForDeployment() {
+  const url = origin + "/api/dj/me";
+  let status = "no response";
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (attempt) await wait(3_000);
+    try {
+      const [unprotected, authenticated] = await Promise.all([
+        fetch(url, {redirect:"error", signal:AbortSignal.timeout(4_000)}),
+        fetch(url, {headers:{"Authorization-Stage":key}, redirect:"error", signal:AbortSignal.timeout(4_000)})
+      ]);
+      status = `without credential: ${unprotected.status}, with credential: ${authenticated.status}`;
+      const guard = await unprotected.text();
+      const data = await authenticated.json().catch(() => null);
+      const type = authenticated.headers.get("Content-Type")?.split(";")[0];
+      if (unprotected.status === 401 && guard === "Unlisted test environment" &&
+          authenticated.status === 401 && type === "application/json" && data?.code === "unauthorized") {
+        console.log("Cloudflare staging accepted the new smoke credential and rejected public requests.");
+        return;
+      }
+    } catch {
+      status = "staging request did not complete";
+    }
+  }
+  throw new Error(`Isolated staging did not become ready (${status}). No account was registered.`);
+}
+
+await waitForDeployment();
+
 const email = `stage-${randomUUID()}@example.invalid`;
 const send = async (path, body, token) => {
   const response = await fetch(origin + path, {method:"POST", headers:{
     "Authorization-Stage": key, "Content-Type":"application/json",
     ...(token ? {Authorization:"Bearer " + token} : {})
-  }, body:JSON.stringify(body), signal:AbortSignal.timeout(15_000)});
+  }, body:JSON.stringify(body), redirect:"error", signal:AbortSignal.timeout(15_000)});
   return {status:response.status, data:await response.json()};
 };
-const unauthorized = await fetch(origin + "/api/dj/me");
-assert.equal(unauthorized.status,401,"staging must require the smoke credential");
 const registered = await send("/api/dj/account/register", {email, password:randomBytes(24).toString("base64url")});
 assert.equal(registered.status,201,"signup");
 assert.ok(Date.parse(registered.data.dj.verificationDueAt) - Date.now() > 23.9 * 3_600_000);

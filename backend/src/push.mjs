@@ -1,4 +1,5 @@
 import { base64url } from "./crypto.mjs";
+import { accountDeadline } from "./deadlines.mjs";
 
 const minute = 60_000;
 const encoder = new TextEncoder();
@@ -42,26 +43,24 @@ function providerToken(env, now) {
 const notificationEligibility = `
   SELECT e.id, e.dj_id, COALESCE(e.alerts, d.alerts) AS mode
   FROM events e JOIN djs d ON d.id = e.dj_id
-  WHERE e.id = ? AND e.closed_at IS NULL AND e.expires_at > ?
+  WHERE e.id = ?1 AND e.closed_at IS NULL AND e.expires_at > ?2 AND ${accountDeadline} > ?2
     AND COALESCE(e.alerts, d.alerts) <> 'off'
 `;
 
 export async function queueAlert(env, eventID, now, clock = Date.now, send = fetch) {
-  const event = await env.DB.prepare(`
-    SELECT event.* FROM (${notificationEligibility}) event WHERE EXISTS (
+  const queued = await env.DB.prepare(`
+    INSERT INTO alert_outbox (event_id, pending, due_at)
+    SELECT event.id, 1, ?2 + CASE WHEN event.mode = 'grouped' THEN 30000 ELSE 0 END
+    FROM (${notificationEligibility}) event WHERE EXISTS (
       SELECT 1 FROM sessions s JOIN devices dev ON dev.session_id = s.id
-      WHERE s.dj_id = event.dj_id AND s.expires_at > ?
+      WHERE s.dj_id = event.dj_id AND s.expires_at > ?2
     )
-  `).bind(eventID, now, now).first();
-  if (!event) return;
-  const delay = event.mode === "grouped" ? 30_000 : 0;
-  await env.DB.prepare(`
-    INSERT INTO alert_outbox (event_id, pending, due_at) VALUES (?, 1, ?)
     ON CONFLICT(event_id) DO UPDATE SET
       pending = pending + 1,
       due_at = COALESCE(due_at, MAX(excluded.due_at, last_sent_at + 2000))
-  `).bind(eventID, now + delay).run();
-  if (event.mode === "every") await flushAlert(env, eventID, clock(), send, clock);
+    RETURNING due_at
+  `).bind(eventID, now).first();
+  if (queued && queued.due_at <= now) await flushAlert(env, eventID, clock(), send, clock);
 }
 
 export async function flushAlert(env, eventID, now, send = fetch, clock = () => now) {
@@ -91,8 +90,13 @@ export async function flushAlert(env, eventID, now, send = fetch, clock = () => 
     ...(event.mode === "grouped" ? { "apns-collapse-id": eventID } : {})
   };
   await Promise.allSettled(devices.map(async device => {
-    // Read eligibility immediately before each delivery from the database's current view.
-    if (!await env.DB.prepare(notificationEligibility).bind(eventID, clock()).first()) return;
+    // A session can be revoked or a token reassigned while the APNs request is prepared.
+    const eligible = await env.DB.prepare(`
+      SELECT 1 FROM (${notificationEligibility}) event
+      JOIN sessions s ON s.dj_id = event.dj_id JOIN devices dev ON dev.session_id = s.id
+      WHERE s.expires_at > ?2 AND dev.token = ?3
+    `).bind(eventID, clock(), device.token).first();
+    if (!eligible) return;
     try {
       const response = await send(`${endpoint}/3/device/${device.token}`, { method: "POST", headers, body: payload, signal: AbortSignal.timeout(8000) });
       const reason = response.ok ? null : (await response.json().catch(() => ({}))).reason;

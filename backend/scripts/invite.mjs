@@ -28,9 +28,9 @@ const hash = await accessHash(pepper, "pilot", key);
 const escapeSQL = value => "'" + value.replaceAll("'", "''") + "'";
 const login = escapeSQL(email);
 const sql = options.includes("--rotate") ? `
-  INSERT INTO djs (id, email, access_hash) VALUES ('${randomUUID()}', ${login}, '${hash}')
+  INSERT INTO djs (id, email, access_hash, last_active_at) VALUES ('${randomUUID()}', ${login}, '${hash}', unixepoch()*1000)
   ON CONFLICT(email) DO UPDATE SET access_hash = excluded.access_hash;
-` : `INSERT INTO djs (id, email, access_hash) VALUES ('${randomUUID()}', ${login}, '${hash}');`;
+` : `INSERT INTO djs (id, email, access_hash, last_active_at) VALUES ('${randomUUID()}', ${login}, '${hash}', unixepoch()*1000);`;
 
 const run = spawnSync(process.execPath, [
   "node_modules/wrangler/bin/wrangler.js", "d1", "execute", "DB",

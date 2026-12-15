@@ -1,7 +1,7 @@
 name: Next Hit isolated staging smoke test
 on:
   push:
-    branches: [codex/next-hit-testflight-stage]
+    branches: [codex/next-hit-testflight-stage, codex/finish-account-rollout]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,10 @@ concurrency: next-hit-isolated-testflight-staging
 
 jobs:
   smoke:
-    if: github.repository == 'chadjara/Next-Hit' && github.ref == 'refs/heads/codex/next-hit-testflight-stage'
+    if: >-
+      github.repository == 'chadjara/Next-Hit' &&
+      (github.ref == 'refs/heads/codex/next-hit-testflight-stage' ||
+       github.ref == 'refs/heads/codex/finish-account-rollout')
     runs-on: ubuntu-latest
     timeout-minutes: 32
     defaults:

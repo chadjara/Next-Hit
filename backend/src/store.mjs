@@ -1,21 +1,17 @@
 import { credential } from "./accounts.mjs";
+import { accountDeadline, accountIdleMs } from "./deadlines.mjs";
 import { songDetails } from "./metadata.mjs";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
 
 const minute = 60_000;
 const hour = 60 * minute;
-export const accountIdleMs = 365 * 24 * hour;
 const tidy = timestamp => timestamp == null ? null : new Date(timestamp).toISOString();
 export const djProfile = dj => ({
   email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts,
   verificationDueAt: tidy(dj.verification_due_at),
   verificationDeadline: tidy(dj.verification_deadline)
 });
-const activeAccount = `(
-  (verification_deadline IS NOT NULL AND verification_deadline > ?)
-  OR (verification_deadline IS NULL AND (last_active_at IS NULL OR last_active_at > ?))
-)`;
 const unauthorized = () => new APIError(401, "unauthorized", "Sign in to continue.");
 export const missing = () => new APIError(404, "not_found", "This event is unavailable.");
 const closed = {
@@ -58,7 +54,8 @@ const writeRequest = `
       )),
     ?1
   ), ?5, e.request_count + 1, ?6, ?7, ?8, ?9, ?3, ?10, ?4, ?2
-  FROM events e WHERE e.guest_token = ?11 AND e.expires_at > ?6 AND e.closed_at IS NULL
+  FROM events e JOIN djs d ON d.id = e.dj_id
+  WHERE e.guest_token = ?11 AND e.expires_at > ?6 AND e.closed_at IS NULL AND ${accountDeadline} > ?6
     AND e.request_count < ?12
     AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?7 AND r.created_at > ?13) < ?14
     AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?7 AND r.created_at > ?13) < 30
@@ -125,35 +122,40 @@ export class Store {
   }
 
   async session(dj, hash) {
+    if (!dj) throw unauthorized();
     const token = randomToken();
+    const sessionID = await digest(token);
     const now = this.now;
     const expiry = now + 30 * 24 * hour;
-    const session = await this.query(`
-      INSERT INTO sessions (id, dj_id, expires_at)
-      SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ? AND ${activeAccount}
-      RETURNING id
-    `, await digest(token), expiry, dj.id, hash, now, now - accountIdleMs).first();
-    if (!session) throw new APIError(401, "bad_credentials", "Check your email and password.");
-    await this.touch(dj.id, now);
-    return { token, dj: djProfile(dj) };
+    // Credentials, expiry and renewal must agree even when cleanup or a reset races sign-in.
+    const [current, inserted] = await this.db.batch([
+      this.query(`
+        UPDATE djs SET last_active_at = MAX(COALESCE(last_active_at, ?1), ?1)
+        WHERE id = ?2 AND access_hash = ?3 AND (${accountDeadline} IS NULL OR ${accountDeadline} > ?1)
+        RETURNING email, apple_id, alerts, verification_due_at, verification_deadline
+      `, now, dj.id, hash),
+      this.query(`
+        INSERT INTO sessions (id, dj_id, expires_at)
+        SELECT ?, id, ? FROM djs WHERE id = ? AND access_hash = ? AND ${accountDeadline} > ?
+      `, sessionID, expiry, dj.id, hash, now)
+    ]);
+    if (!inserted.meta.changes) throw new APIError(401, "bad_credentials", "Check your email and password.");
+    return { token, dj: djProfile(current.results[0]) };
   }
 
   async auth() {
     const token = this.request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
     if (!token) throw unauthorized();
-    const now = this.now;
+    const sessionID = await digest(token);
+    // Only an unexpired DJ session can advance activity. Guest requests never touch it.
     const session = await this.query(`
-      SELECT s.id AS session_id, d.*
-      FROM sessions s JOIN djs d ON d.id = s.dj_id
-      WHERE s.id = ? AND s.expires_at > ? AND ${activeAccount}
-    `, await digest(token), now, now, now - accountIdleMs).first();
+      UPDATE djs SET last_active_at = MAX(last_active_at, ?2)
+      WHERE id = (SELECT dj_id FROM sessions WHERE id = ?1 AND expires_at > ?2)
+        AND ${accountDeadline} > ?2
+      RETURNING *
+    `, sessionID, this.now).first();
     if (!session) throw unauthorized();
-    if (session.last_active_at !== now) await this.touch(session.id, now);
-    return session;
-  }
-
-  async touch(id, now) {
-    await this.query("UPDATE djs SET last_active_at=? WHERE id=? AND (last_active_at IS NULL OR last_active_at<?)", now, id, now).run();
+    return { ...session, session_id: sessionID };
   }
 
   async signOut(dj) {
@@ -173,9 +175,10 @@ export class Store {
       INSERT INTO devices VALUES (?, ?, ?)
       ON CONFLICT(token) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at
       WHERE NOT EXISTS (
-        SELECT 1 FROM sessions s WHERE s.id = devices.session_id AND s.dj_id <> ? AND s.expires_at > ?
+        SELECT 1 FROM sessions s JOIN djs d ON d.id = s.dj_id
+        WHERE s.id = devices.session_id AND s.dj_id <> ? AND s.expires_at > ? AND ${accountDeadline} > ?
       )
-    `, token, dj.session_id, this.now, dj.id, this.now).run();
+    `, token, dj.session_id, this.now, dj.id, this.now, this.now).run();
     if (!result.meta.changes) {
       throw new APIError(409, "device_in_use", "Sign out of the other Next Hit account on this device first.");
     }
@@ -265,9 +268,20 @@ export class Store {
     if (!row) throw missing();
   }
 
+  async guestEvent(code, submissionID = null) {
+    // A replay must satisfy the same expiry checks as a new request.
+    const event = await this.query(`
+      SELECT e.name, e.expires_at, e.closed_at, e.request_count, ${accountDeadline} AS account_deadline,
+             r.id AS replay, r.title, r.artist
+      FROM events e JOIN djs d ON d.id = e.dj_id
+      LEFT JOIN requests r ON r.event_id = e.id AND r.submission_id = ?
+      WHERE e.guest_token = ?
+    `, submissionID, code).first();
+    return event?.account_deadline > this.now ? event : null;
+  }
+
   async guest(code) {
-    const event = await this.query("SELECT name, expires_at, closed_at FROM events WHERE guest_token = ?", code).first();
-    return guestInfo(event, this.now);
+    return guestInfo(await this.guestEvent(code), this.now);
   }
 
   async submit(code, body) {
@@ -304,11 +318,10 @@ export class Store {
       }
       return { saved: true, eventID: result.event_id, title, artist };
     }
-    const event = await this.query("SELECT id, expires_at, closed_at, request_count FROM events WHERE guest_token = ?", code).first();
+    const event = await this.guestEvent(code, fields.submissionId);
     const state = eventState(event, this.now);
     if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
-    const replay = await this.query("SELECT title, artist FROM requests WHERE event_id = ? AND submission_id = ?", event.id, fields.submissionId).first();
-    if (replay) return { saved: true, eventID: null, ...replay };
+    if (event.replay) return { saved: true, eventID: null, title: event.title, artist: event.artist };
     if (event.request_count >= this.cap) {
       throw new APIError(503, "capacity", "This event’s request limit has been reached. Please try again later.", { "Retry-After": "60" });
     }

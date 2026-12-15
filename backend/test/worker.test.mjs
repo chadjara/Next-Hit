@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 import { before, after, test } from "node:test";
 import { Miniflare } from "miniflare";
@@ -48,7 +48,8 @@ before(async () => {
     } }]
   });
   db = env.DB = await mf.getD1Database("DB");
-  for (const name of ["0001_pilot.sql", "0002_revoke_sessions_on_key_change.sql", "0003_accounts.sql", "0004_account_lifecycle.sql"]) {
+  const migrations = await readdir(new URL("../migrations/", import.meta.url));
+  for (const name of migrations.filter(name => name.endsWith(".sql")).sort()) {
     const sql = await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8");
     await db.batch(unstable_splitSqlQuery(sql).map(statement => db.prepare(statement)));
   }
@@ -429,6 +430,8 @@ test("verification codes expire, lock after five guesses and cannot be spent twi
 });
 
 test("signup opens requests immediately and schedules the first email for exactly 24 hours", async t => {
+  env.RESEND_API_KEY = "mock";
+  env.ACCOUNT_FROM = "accounts@example.com";
   now = base + 10 * hr;
   const joined = now;
   const delivered = [];
@@ -484,6 +487,9 @@ test("provider retry keeps the same email code and resend does not extend the de
   assert.equal((await dj("account/resend", "POST", {}, r.body.token)).status, 200);
   await worker.scheduled({scheduledTime: now}, env);
   assert.notEqual(target[1][0], target[2][0]);
+  assert.equal((await dj("account/resend", "POST", {}, r.body.token)).status, 429);
+  now += 60_000;
+  assert.equal((await dj("account/resend", "POST", {}, r.body.token)).status, 200);
   assert.equal((await dj("me", "GET", null, r.body.token)).body.verificationDeadline, r.body.dj.verificationDeadline);
 });
 
@@ -499,10 +505,20 @@ test("an unverified DJ expires at seven days despite activity and their QR stops
   const evt = await dj("events", "POST", {name: "Pending verification event"}, r.body.token);
   assert.equal((await dj(eventAction(evt.body, "open"), "POST", {}, r.body.token)).status, 200);
   assert.equal((await guest(codeFor(evt.body))).body.state, "open");
+  now = deadline - 1;
+  const reset = { purpose: "reset", email };
+  assert.equal((await dj("account/code", "POST", reset, null)).status, 200);
+  const id = (await db.prepare("SELECT id FROM djs WHERE email=?").bind(email).first()).id;
+  const resetRow = () => db.prepare("SELECT 1 FROM account_codes WHERE dj_id=?").bind(id).first();
+  assert.ok(await resetRow());
   now = deadline;
   assert.equal((await dj("me", "GET", null, r.body.token)).status, 401);
+  assert.equal((await dj("sign-in", "POST", { email, accessKey: password }, null)).status, 401);
+  assert.deepEqual((await guest(codeFor(evt.body))).body, { state: "closed", name: null });
+  assert.equal((await guest(codeFor(evt.body), { title: "Late" })).status, 410);
   await worker.scheduled({ scheduledTime: now }, env);
   assert.equal(await db.prepare("SELECT 1 FROM djs WHERE email=?").bind(email).first(), null);
+  assert.equal(await resetRow(), null);
   assert.equal((await guest(codeFor(evt.body), { title: "Too late" })).status, 410);
 });
 
@@ -525,8 +541,33 @@ test("cleanup expires verified DJs by last DJ activity, not guest visits", async
   await db.prepare("UPDATE events SET dj_id=? WHERE id=?").bind(expired, draft.body.id).run();
   assert.equal((await guest(codeFor(draft.body))).body.state, "draft");
   now += 15 * 60_000;
+  assert.equal((await guest(codeFor(draft.body))).body.state, "closed");
+  assert.equal((await dj("sign-in", "POST", {
+    email: "inactive@example.invalid", accessKey: "inactive@example.invalid"
+  }, null)).status, 401);
   await worker.scheduled({scheduledTime: now}, env);
   assert.equal(await db.prepare("SELECT id FROM djs WHERE id=?").bind(expired).first(), null);
   assert.ok(await db.prepare("SELECT id FROM djs WHERE id=?").bind(kept).first());
   assert.equal((await db.prepare("SELECT last_active_at FROM djs WHERE id=?").bind(going).first()).last_active_at, early);
+});
+
+test("a reset code cannot be reused after deletion and re-registration", async t => {
+  now = base + 370 * 24 * hr;
+  const email = "rejoin@example.invalid";
+  const password = "A password for this test!";
+  let code;
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    code = JSON.parse(init.body).text.match(/\d{8}/)[0];
+    return Response.json({});
+  });
+  const register = () => dj("account/register", "POST", { email, password }, null);
+  const initial = await register();
+  const details = { purpose: "reset", email };
+  assert.equal((await dj("account/code", "POST", details, null)).status, 200);
+  assert.match(code, /^\d{8}$/);
+  assert.equal((await dj("account/delete", "POST", {password}, initial.body.token)).status, 200);
+  const next = await register();
+  assert.equal(next.status, 201);
+  assert.equal((await dj("account/verify", "POST", { ...details, password, code }, null)).status, 400);
+  assert.equal((await dj("me", "GET", null, next.body.token)).status, 200);
 });

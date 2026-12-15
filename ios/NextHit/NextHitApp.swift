@@ -464,7 +464,7 @@ struct AccountSheet: View {
             Button("Resend Code", action: sendCode)
                 .buttonStyle(BoothButtonStyle())
         } else {
-            BoothMessage(text: "Email sent. You can request another code in a minute.")
+            BoothMessage(text: "Code requested. You can request another in a minute.")
         }
     }
 

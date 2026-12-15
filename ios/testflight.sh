@@ -53,7 +53,9 @@ for name, filename in (
     (folder / filename).write_bytes(data)
 PYCODE
 printf '%s\n' "$ASC_PRIVATE_KEY" > "$work_dir/AuthKey_$ASC_KEY_ID.p8"
-node ios/account-profile.mjs "$work_dir/app.mobileprovision"
+if [[ "${NEXT_HIT_APPLE:-NO}" == YES ]]; then
+  node ios/account-profile.mjs "$work_dir/app.mobileprovision"
+fi
 security cms -D -i "$work_dir/app.mobileprovision" > "$work_dir/profile.plist"
 plist=/usr/libexec/PlistBuddy
 team_id=$("$plist" -c 'Print :TeamIdentifier:0' "$work_dir/profile.plist")
@@ -78,7 +80,7 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain
 security list-keychains -d user -s "$keychain"
 
 account_settings=("NEXT_HIT_APPLE=NO")
-if "$plist" -c 'Print :Entitlements:com.apple.developer.applesignin:0' "$work_dir/profile.plist" 2>/dev/null | grep -qx Default; then
+if [[ "${NEXT_HIT_APPLE:-NO}" == YES ]] && "$plist" -c 'Print :Entitlements:com.apple.developer.applesignin:0' "$work_dir/profile.plist" 2>/dev/null | grep -qx Default; then
   account_settings=("NEXT_HIT_APPLE=YES" "CODE_SIGN_ENTITLEMENTS=NextHit/Apple.entitlements")
 fi
 xcodebuild -version
