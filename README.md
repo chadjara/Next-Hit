@@ -62,7 +62,7 @@ For a signed build, enable the Push Notifications capability for the App ID, set
 
 Use **Deploy Next Hit backend** on `main` to update the existing service. Check the [isolated staging workflow](backend/TESTFLIGHT-STAGING.md) first. The production workflow verifies the current Worker, its D1 binding and its encrypted secrets. It checks that D1 Time Travel is available, applies pending migrations and deploys to `nexthit.cjaratech.com`. It cannot provision a replacement database or rotate the account pepper.
 
-Select **verify_accounts** to run a release check against the live service. It creates a new DJ at a unique Resend simulator address, checks the 24-hour and seven-day timestamps, opens a 48-hour event, submits a guest request and tests password reset. It advances just this test account's first email so a real scheduled invocation can send to the simulator. The check deletes the synthetic account through the app API and verifies session revocation. Provider acceptance does not establish delivery to a particular inbox.
+Select **verify_accounts** to check the service after deployment, or **verification_only** to run the same check without redeploying. It creates a new DJ at a unique Resend simulator address, checks the 24-hour and seven-day timestamps, opens a 48-hour event, submits a guest request and tests password reset. It advances just this test account's first email so a real scheduled invocation can send to the simulator. The check allows time for new cron triggers to propagate, deletes the synthetic account through the app API and verifies session revocation. Provider acceptance does not establish delivery to a particular inbox.
 
 ## Verification
 

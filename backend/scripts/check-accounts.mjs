@@ -73,11 +73,19 @@ try {
 
   // Only the test signup's first email is moved forward. Its seven-day deadline is unchanged.
   await fixture(token, true);
-  for (let i = 0; ; i++) {
-    await sleep(10000);
+  const timeout = Date.now() + 17 * 60_000;
+  let claimed = false;
+  while (true) {
+    await sleep(15000);
     const next = await fixture(token);
     if (next === null) break;
-    if (i === 17) throw Error("No successful scheduled Resend handoff in three minutes.");
+    // During a send the Worker claims the message for 15 minutes. A successful
+    // call clears that claim. Two samples a full 15s apart exceed its 7s timeout.
+    if (next > Date.now() + 60_000) {
+      if (claimed) throw Error("The scheduled Worker picked up the email but delivery is waiting for a retry.");
+      claimed = true;
+    }
+    if (Date.now() >= timeout) throw Error("The scheduled Worker did not pick up the email within 17 minutes.");
   }
   console.log("Cloudflare cron sent the verification message to the Resend delivery simulator.");
 } finally {

@@ -2,6 +2,10 @@ name: Deploy Next Hit backend
 on:
   workflow_dispatch:
     inputs:
+      verification_only:
+        description: Check accounts on the current deployment without migrating or deploying
+        type: boolean
+        default: false
       verify_accounts:
         description: Test signup, scheduled mail to Resend's simulator, a guest request and deletion
         type: boolean
@@ -17,7 +21,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 26
     defaults:
       run:
         working-directory: backend
@@ -30,12 +34,13 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm test
-      - name: Check existing service, migrate D1 and deploy
+      - name: Check existing service and run requested deployment or verification
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           VERIFY_ACCOUNTS: ${{ inputs.verify_accounts }}
+          VERIFICATION_ONLY: ${{ inputs.verification_only }}
           WRANGLER_SEND_METRICS: 'false'
         run: bash scripts/deploy.sh
 

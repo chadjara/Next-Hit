@@ -63,6 +63,11 @@ writeFileSync(path, JSON.stringify(config));
 console.log('Verified Next Hit database and encrypted Worker bindings.');
 JS
 
+if [[ "${VERIFICATION_ONLY:-false}" == true ]]; then
+  node scripts/check-accounts.mjs "$config"
+  exit 0
+fi
+
 npx --no-install wrangler d1 time-travel info DB --config "$config" --json > /dev/null
 printf 'Verified D1 point-in-time recovery before migration at %s\n' "$(date -u +%FT%TZ)"
 npx --no-install wrangler d1 migrations apply DB --remote --config "$config"
