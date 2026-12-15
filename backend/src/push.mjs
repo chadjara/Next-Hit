@@ -58,9 +58,9 @@ export async function queueAlert(env, eventID, now, clock = Date.now, send = fet
     ON CONFLICT(event_id) DO UPDATE SET
       pending = pending + 1,
       due_at = COALESCE(due_at, MAX(excluded.due_at, last_sent_at + 2000))
-    RETURNING due_at
+    RETURNING (SELECT mode FROM (${notificationEligibility})) AS mode
   `).bind(eventID, now).first();
-  if (queued && queued.due_at <= now) await flushAlert(env, eventID, clock(), send, clock);
+  if (queued?.mode === "every") await flushAlert(env, eventID, clock(), send, clock);
 }
 
 export async function flushAlert(env, eventID, now, send = fetch, clock = () => now) {

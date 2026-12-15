@@ -1,5 +1,11 @@
 name: Deploy Next Hit backend
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      verify_accounts:
+        description: Test signup, scheduled mail to Resend's simulator, a guest request and deletion
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,12 +30,12 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm test
-      - name: Provision D1 and deploy
+      - name: Check existing service, migrate D1 and deploy
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          AUTH_PEPPER: ${{ secrets.NEXT_HIT_AUTH_PEPPER }}
+          VERIFY_ACCOUNTS: ${{ inputs.verify_accounts }}
           WRANGLER_SEND_METRICS: 'false'
         run: bash scripts/deploy.sh
 

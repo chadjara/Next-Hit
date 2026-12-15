@@ -63,6 +63,12 @@ const writeRequest = `
   RETURNING event_id, song_id
 `;
 
+// A provider lookup can outlast the event or account that accepted the request.
+const activeRequestOwner = `EXISTS (
+  SELECT 1 FROM events e JOIN djs d ON d.id = e.dj_id
+  WHERE e.id = event_id AND e.expires_at > ? AND ${accountDeadline} > ?
+)`;
+
 const snapshot = `
   SELECT e.*, COALESCE((
     SELECT json_group_array(json_object(
@@ -172,13 +178,13 @@ export class Store {
     const token = fields.token;
     if (typeof token !== "string" || !/^(?:[0-9a-f]{2}){16,128}$/.test(token)) throw invalid("The notification device could not be registered.");
     const result = await this.query(`
-      INSERT INTO devices VALUES (?, ?, ?)
+      INSERT INTO devices VALUES (?1, ?2, ?3)
       ON CONFLICT(token) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at
       WHERE NOT EXISTS (
         SELECT 1 FROM sessions s JOIN djs d ON d.id = s.dj_id
-        WHERE s.id = devices.session_id AND s.dj_id <> ? AND s.expires_at > ? AND ${accountDeadline} > ?
+        WHERE s.id = devices.session_id AND s.dj_id <> ?4 AND s.expires_at > ?3 AND ${accountDeadline} > ?3
       )
-    `, token, dj.session_id, this.now, dj.id, this.now, this.now).run();
+    `, token, dj.session_id, this.now, dj.id).run();
     if (!result.meta.changes) {
       throw new APIError(409, "device_in_use", "Sign out of the other Next Hit account on this device first.");
     }
@@ -275,8 +281,8 @@ export class Store {
              r.id AS replay, r.title, r.artist
       FROM events e JOIN djs d ON d.id = e.dj_id
       LEFT JOIN requests r ON r.event_id = e.id AND r.submission_id = ?
-      WHERE e.guest_token = ?
-    `, submissionID, code).first();
+      WHERE e.guest_token = ? AND ${accountDeadline} > ?
+    `, submissionID, code, this.now).first();
     return event?.account_deadline > this.now ? event : null;
   }
 
@@ -304,12 +310,15 @@ export class Store {
           artist ??= null;
           const { matchKey } = guestFields({ ...body, title, artist });
           try {
+            const checkedAt = this.now;
             await this.db.batch([
-              this.query("UPDATE requests SET title=?, artist=?, match_key=? WHERE event_id=? AND submission_id=?",
-                title, artist, matchKey, result.event_id, fields.submissionId),
+              this.query(`UPDATE requests SET title=?, artist=?, match_key=?
+                WHERE event_id=? AND submission_id=? AND ${activeRequestOwner}`,
+                title, artist, matchKey, result.event_id, fields.submissionId, checkedAt, checkedAt),
               this.query(`UPDATE songs SET title=COALESCE(title, ?), artist=COALESCE(artist, ?), match_key=?
-                WHERE id=? AND match_key IS NULL AND (title IS NULL OR title=?) AND (artist IS NULL OR artist=?)`,
-                title, artist, matchKey, result.song_id, title, artist)
+                WHERE id=? AND match_key IS NULL AND (title IS NULL OR title=?) AND (artist IS NULL OR artist=?)
+                AND ${activeRequestOwner}`,
+                title, artist, matchKey, result.song_id, title, artist, checkedAt, checkedAt)
             ]);
           } catch {
             console.warn("Could not save song details");

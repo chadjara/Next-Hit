@@ -4,20 +4,17 @@ Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song req
 
 ## DJ accounts
 
-Choose **Create Account** and enter an email and a password (12–128 characters). DJs can open requests immediately. The Worker queues the first verification email 24 hours later; the account and its events are deleted if the email is still unverified after seven days. A resend replaces the previous code, not the deadline. Verified DJs are deleted after 365 days without authenticated DJ activity; guest scans and requests do not count. Existing DJs receive a full year when the migration runs.
+Choose **Create Account** and enter an email address and a password of 12–128 characters. DJs can open requests immediately. The first verification email is due 24 hours later. Use **Verify Email** in Events or Settings and enter the eight-digit code. A resend queues a new code and invalidates the old one. It keeps the original deadline.
 
-**Forgot Password?** uses a separate 8-digit code that expires after 10 minutes or five guesses and signs out other devices on reset. Resetting a password doesn’t confirm an account or extend its verification deadline. Apple accounts use **Continue with Apple**; accounts never merge by email.
+DJs can delete their own accounts in **Settings → Delete Account** after reauthentication and a final confirmation. The server also deletes unverified accounts seven days after signup, even if used. Verified accounts expire after 365 days without authenticated DJ activity. Each authenticated DJ request restarts that clock. Guest scans and song requests do not count. Existing DJs receive a full year from migration. Expiry immediately blocks DJ and guest access. The next 15-minute cleanup removes the account, sessions, recovery codes, devices, events and requests from the live database.
 
-In **Settings → Delete Account**, confirm the password or authenticate again with the same Apple account, then confirm permanent deletion. This removes sessions, devices, events, guest links, requests and queues. Apple authorization is revoked during deletion.
+**Forgot Password?** sends a separate code valid for 10 minutes or five guesses. Resetting a password signs out other devices and leaves the verification deadline unchanged. A deleted account’s reset codes cannot be used after registering the same address again.
 
 ### Service configuration
 
-1. The sender is `Next Hit <accounts@cjaratech.com>` in `backend/wrangler.jsonc`. On Cloudflare Worker `next-hit-pilot`, set `RESEND_API_KEY` as an encrypted secret with sending permission limited to `cjaratech.com`.
-2. Enable Sign in with Apple for `com.cjaratech.nexthit` in Apple Developer. Create a Sign in with Apple key for that primary App ID. The backend workflow reads `APPLE_TEAM_ID` from the original signing profile. Save `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` (the complete multiline .p8) as encrypted Worker secrets. The App Store Connect upload key is a separate credential.
-3. The archive script fetches the active `Next Hit App Store Apple Sign In` profile from Apple and checks its team, certificate and entitlement against the original signing identity in `IOS_PROVISIONING_PROFILE_BASE64`. For manual builds set `NEXT_HIT_APPLE=YES` and use `NextHit/Apple.entitlements` with the appropriate signed profile.
-4. On an isolated Worker and D1 database, apply migrations through `0004_account_lifecycle.sql` and verify one real scheduled invocation and email delivery before releasing the iOS update. Check the sender, reset, Apple sign-in and deletion using test accounts. Review the account deletion policy and backup the live D1 database before applying the migration and deploying the Worker. Keep the existing production AUTH_PEPPER. Never commit secrets or include codes in logs.
-
-Local development uses the same names including `APPLE_TEAM_ID` in ignored `backend/.dev.vars`. Automated tests mock Resend and Apple's token, keys and revocation endpoints.
+- The default TestFlight build uses email and password. Keep the existing encrypted Worker secrets `AUTH_PEPPER` and `RESEND_API_KEY`. The latter needs permission to send from `Next Hit <accounts@cjaratech.com>`. The Worker checks for due emails once a minute and retries provider failures after 15 minutes. Use Resend’s delivery logs to investigate bounces.
+- For optional Sign in with Apple, configure the primary App ID `com.cjaratech.nexthit`, enable the capability and add `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` as encrypted Worker secrets. Use a dedicated Sign in with Apple key. The deploy script reads `APPLE_TEAM_ID` from the iOS provisioning profile. Test on a device with `NEXT_HIT_APPLE=YES` and the Apple entitlement before enabling the option for distribution. The signing script checks the matching profile only when the feature is enabled.
+- Keep local keys in ignored `backend/.dev.vars`. Automated tests simulate Resend and Apple's token, keys and revocation endpoints.
 
 ## Running an event
 
@@ -41,7 +38,7 @@ npm run invite -- dj@example.com
 npm run dev
 ```
 
-Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. An access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. Existing invite keys continue to work alongside verified registration.
+Keep the printed access key private. Invite another DJ by running the same command with a different email. To replace an exposed key and revoke its sessions, append `--rotate`. An access key is reusable until rotated, and the app stores only the 30-day session token in Keychain. Invites are optional. DJs can also register in the app.
 
 Open `ios/NextHit.xcodeproj` in Xcode 16 or newer and run the **NextHit** scheme on an iPhone simulator. The project defaults to `http://localhost:3000`. Change the app target’s `NEXT_HIT_API_ORIGIN` build setting for an approved HTTPS Worker. Sign in, save a draft, and open **Guest Link & QR** to copy the link or share a printable PDF. The localhost URLs are suitable for the simulator and the Mac browser. A second device needs a reachable host and a matching Worker `PUBLIC_ORIGIN`.
 
@@ -61,12 +58,11 @@ The Worker sends directly to APNs when configured. Grouped Alerts wait at least 
 
 For a signed build, enable the Push Notifications capability for the App ID, set the app target’s `NEXT_HIT_PUSH_ENTITLEMENTS` to `NextHit/Push.entitlements`, and match `NEXT_HIT_APS_ENVIRONMENT` to the provisioning profile. Configure `APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_TOPIC` (the app bundle ID), and the `APNS_PRIVATE_KEY` secret on the Worker. Set `APNS_SANDBOX` to the string `"true"` for development device tokens. Keep the `.p8` file and credentials outside this project.
 
-## Cloudflare Free deployment
+## Cloudflare deployment
 
-1. Select the intended Cloudflare account with `npx wrangler login`. Create a Free D1 database with `npx wrangler d1 create next-hit-pilot` and replace the placeholder ID in `backend/wrangler.jsonc`.
-2. Set `PUBLIC_ORIGIN` to the approved guest/API HTTPS origin when it is known. Set `EVENT_REQUEST_CAP` and `GUEST_RATE_PER_MINUTE` in the same configuration if changing the defaults.
-3. Run `npx wrangler d1 migrations apply DB --remote`, then `npm run build`. On approval to deploy, run `npx wrangler deploy` and configure a production secret at least 32 characters long with `npx wrangler secret put AUTH_PEPPER`. The included configuration has public routes and preview URLs disabled. Use the same pepper for Worker and invitations.
-4. Issue pilot access keys with `AUTH_PEPPER` supplied securely in the current shell and `npm run invite -- dj@example.com --remote`. Confirm the single Cron Trigger in the Worker settings. Attach or enable a public guest endpoint only after approval. No DNS changes are required for the local pilot.
+Use **Deploy Next Hit backend** on `main` to update the existing service. Check the [isolated staging workflow](backend/TESTFLIGHT-STAGING.md) first. The production workflow verifies the current Worker, its D1 binding and its encrypted secrets. It checks that D1 Time Travel is available, applies pending migrations and deploys to `nexthit.cjaratech.com`. It cannot provision a replacement database or rotate the account pepper.
+
+Select **verify_accounts** to run a release check against the live service. It creates a new DJ at a unique Resend simulator address, checks the 24-hour and seven-day timestamps, opens a 48-hour event, submits a guest request and tests password reset. It advances just this test account's first email so a real scheduled invocation can send to the simulator. The check deletes the synthetic account through the app API and verifies session revocation. Provider acceptance does not establish delivery to a particular inbox.
 
 ## Verification
 
