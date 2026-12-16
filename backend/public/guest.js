@@ -1,3 +1,5 @@
+import { containsLink } from "/song-text.js?v=1";
+
 const get = id => document.getElementById(id);
 const form = get("form");
 const heading = get("heading");
@@ -5,7 +7,6 @@ const pageMessage = get("page-message");
 const error = get("form-error");
 const title = get("song-title");
 const artist = get("song-artist");
-const link = get("music-link");
 const send = get("send");
 const retry = get("retry");
 const another = get("another");
@@ -17,23 +18,10 @@ let pending = false;
 let waiting = false;
 let checking = false;
 
-function mode() {
-  return get("choose-song").checked ? "song" : "link";
-}
-
-function syncMode() {
-  const typed = mode() === "song";
-  get("link-fields").hidden = typed;
-  get("song-slot").hidden = !typed;
-  get(typed ? "song-slot" : "detail-slot").append(get("song-fields"));
-  showError("");
-  submissionID = null;
-}
-
 function showError(message, field) {
   error.textContent = message;
   error.hidden = !message;
-  for (const input of [title, link]) input.removeAttribute("aria-invalid");
+  for (const input of [title, artist]) input.removeAttribute("aria-invalid");
   if (field) {
     field.setAttribute("aria-invalid", "true");
     field.focus();
@@ -91,8 +79,10 @@ async function load({ focus = false } = {}) {
   }
 }
 
-for (const radio of form.elements.method) radio.addEventListener("change", syncMode);
-form.addEventListener("input", () => { submissionID = null; showError(""); });
+form.addEventListener("input", () => {
+  submissionID = null;
+  showError("");
+});
 // Guests who switch back after the DJ opens requests can use the original page.
 document.addEventListener("visibilitychange", () => {
   if (waiting && document.visibilityState === "visible") void load();
@@ -100,8 +90,8 @@ document.addEventListener("visibilitychange", () => {
 retry.addEventListener("click", () => void load({ focus: true }));
 another.addEventListener("click", () => {
   form.reset();
-  get("add-details").open = false;
-  syncMode();
+  submissionID = null;
+  showError("");
   show("Request a song", null, { open: true });
   title.focus();
 });
@@ -109,24 +99,25 @@ another.addEventListener("click", () => {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (pending) return;
-  const typed = mode() === "song";
-  const value = typed ? title.value.trim() : link.value.trim();
-  if (!value) {
-    showError(typed ? "Enter a song title." : "Paste a song link.", typed ? title : link);
+  const songTitle = title.value.trim();
+  const songArtist = artist.value.trim();
+  if (!songTitle) {
+    showError("Enter a song title.", title);
     return;
   }
-  if (!typed && !/^https:\/\//i.test(value)) {
-    showError("Paste a full link that starts with https://.", link);
+  if (containsLink(songTitle)) {
+    showError("Remove the web address and enter the song title.", title);
     return;
   }
-  const includeDetails = typed || get("add-details").open;
+  if (containsLink(songArtist)) {
+    showError("Remove the web address and enter the artist name, or leave it blank.", artist);
+    return;
+  }
   submissionID ??= crypto.randomUUID();
-  const songTitle = includeDetails ? title.value.trim() : "";
   const body = JSON.stringify({
     submissionId: submissionID,
-    url: typed ? "" : value,
     title: songTitle,
-    artist: includeDetails ? artist.value : ""
+    artist: songArtist
   });
   pending = true;
   for (const control of form.elements) control.disabled = true;
@@ -154,5 +145,4 @@ form.addEventListener("submit", async event => {
   }
 });
 
-syncMode();
 void load();

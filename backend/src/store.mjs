@@ -1,6 +1,6 @@
 import { credential } from "./accounts.mjs";
 import { accountDeadline, accountIdleMs } from "./deadlines.mjs";
-import { songDetails } from "./metadata.mjs";
+import { containsLink } from "../public/song-text.js";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
 
@@ -42,45 +42,34 @@ function asEvent(row, origin, now) {
   };
 }
 
+// Keep older queues readable without returning guest URLs from any field.
+// Existing TestFlight versions require a links array, so send an empty one.
+function songText({ title, artist }) {
+  return { title: containsLink(title) ? null : title, artist: containsLink(artist) ? null : artist };
+}
+
 const writeRequest = `
   INSERT INTO requests
-    (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, match_key, url, provider, track_key)
+    (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, match_key)
   SELECT ?1, e.id, COALESCE(
-    (SELECT r.song_id FROM requests r
-      WHERE r.event_id = e.id AND r.track_key = ?2 LIMIT 1),
     (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(s.id) END FROM songs s
-      WHERE s.event_id = e.id AND s.match_key = ?3 AND NOT EXISTS (
-        SELECT 1 FROM requests r WHERE r.song_id = s.id AND r.provider = ?4 AND r.track_key <> ?2
-      )),
+      WHERE s.event_id = e.id AND s.match_key = ?2),
     ?1
-  ), ?5, e.request_count + 1, ?6, ?7, ?8, ?9, ?3, ?10, ?4, ?2
+  ), ?3, e.request_count + 1, ?4, ?5, ?6, ?7, ?2
   FROM events e JOIN djs d ON d.id = e.dj_id
-  WHERE e.guest_token = ?11 AND e.expires_at > ?6 AND e.closed_at IS NULL AND ${accountDeadline} > ?6
-    AND e.request_count < ?12
-    AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?7 AND r.created_at > ?13) < ?14
-    AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?7 AND r.created_at > ?13) < 30
+  WHERE e.guest_token = ?8 AND e.expires_at > ?4 AND e.closed_at IS NULL AND ${accountDeadline} > ?4
+    AND e.request_count < ?9
+    AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?5 AND r.created_at > ?10) < ?11
+    AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?5 AND r.created_at > ?10) < 30
   ON CONFLICT (event_id, submission_id) DO NOTHING
-  RETURNING event_id, song_id
+  RETURNING event_id
 `;
-
-// A provider lookup can outlast the event or account that accepted the request.
-const activeRequestOwner = `EXISTS (
-  SELECT 1 FROM events e JOIN djs d ON d.id = e.dj_id
-  WHERE e.id = event_id AND e.expires_at > ? AND ${accountDeadline} > ?
-)`;
 
 const snapshot = `
   SELECT e.*, COALESCE((
     SELECT json_group_array(json_object(
       'id', s.id, 'title', s.title, 'artist', s.artist,
-      'count', s.count, 'status', s.status, 'firstSequence', s.first_seq, 'lastSequence', s.last_seq,
-      'links', json(COALESCE((
-        SELECT json_group_array(json_object('url', l.url, 'provider', l.provider))
-        FROM (
-          SELECT r.url, r.provider FROM requests r WHERE r.song_id = s.id AND r.url IS NOT NULL
-          GROUP BY r.url, r.provider ORDER BY MIN(r.seq)
-        ) l
-      ), '[]'))
+      'count', s.count, 'status', s.status, 'firstSequence', s.first_seq, 'lastSequence', s.last_seq
     )) FROM (SELECT * FROM songs WHERE event_id = e.id ORDER BY first_seq) s
   ), '[]') AS songs
   FROM events e WHERE e.id = ? AND e.dj_id = ? AND (e.expires_at IS NULL OR e.expires_at > ?)
@@ -262,7 +251,8 @@ export class Store {
     const row = await this.query(snapshot, eventID, dj.id, this.now).first();
     const now = this.now;
     if (!row || (row.expires_at != null && row.expires_at <= now)) throw missing();
-    return { event: asEvent(row, this.origin, now), songs: JSON.parse(row.songs), updatedAt: tidy(now) };
+    const songs = JSON.parse(row.songs).map(song => ({ ...song, ...songText(song), links: [] }));
+    return { event: asEvent(row, this.origin, now), songs, updatedAt: tidy(now) };
   }
 
   async mark(dj, eventID, songID, status) {
@@ -295,42 +285,14 @@ export class Store {
     const ip = await this.ip("guest");
     const now = this.now;
     const result = await this.query(writeRequest,
-      crypto.randomUUID(), fields.trackKey, fields.matchKey, fields.provider, fields.submissionId,
-      now, ip, fields.title, fields.artist, fields.url, code, this.cap, now - minute, this.rate
+      crypto.randomUUID(), fields.matchKey, fields.submissionId, now, ip, fields.title,
+      fields.artist, code, this.cap, now - minute, this.rate
     ).first();
-    if (result) {
-      let { title, artist } = fields;
-      // Only accepted submissions can trigger outbound requests.
-      if (fields.url && (!title || !artist)) {
-        const details = await songDetails(fields);
-        title ??= details.title;
-        artist ??= details.artist;
-        if (title || artist) {
-          title ??= null;
-          artist ??= null;
-          const { matchKey } = guestFields({ ...body, title, artist });
-          try {
-            const checkedAt = this.now;
-            await this.db.batch([
-              this.query(`UPDATE requests SET title=?, artist=?, match_key=?
-                WHERE event_id=? AND submission_id=? AND ${activeRequestOwner}`,
-                title, artist, matchKey, result.event_id, fields.submissionId, checkedAt, checkedAt),
-              this.query(`UPDATE songs SET title=COALESCE(title, ?), artist=COALESCE(artist, ?), match_key=?
-                WHERE id=? AND match_key IS NULL AND (title IS NULL OR title=?) AND (artist IS NULL OR artist=?)
-                AND ${activeRequestOwner}`,
-                title, artist, matchKey, result.song_id, title, artist, checkedAt, checkedAt)
-            ]);
-          } catch {
-            console.warn("Could not save song details");
-          }
-        }
-      }
-      return { saved: true, eventID: result.event_id, title, artist };
-    }
+    if (result) return { saved: true, eventID: result.event_id, title: fields.title, artist: fields.artist };
     const event = await this.guestEvent(code, fields.submissionId);
     const state = eventState(event, this.now);
     if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
-    if (event.replay) return { saved: true, eventID: null, title: event.title, artist: event.artist };
+    if (event.replay) return { saved: true, eventID: null, ...songText(event) };
     if (event.request_count >= this.cap) {
       throw new APIError(503, "capacity", "This event’s request limit has been reached. Please try again later.", { "Retry-After": "60" });
     }

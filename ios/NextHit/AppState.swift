@@ -1,10 +1,33 @@
 import Combine
+import CryptoKit
 import SwiftUI
 import UserNotifications
 
+extension DJProfile {
+    // Preferences stay on this device, isolated by account without storing the email.
+    var preferencesID: String {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return Data(SHA256.hash(data: Data(address.utf8))).base64EncodedString()
+    }
+
+    var reminderKey: String { "dismissedEmailReminder.\(preferencesID)" }
+
+    func visibleConfirmation(in defaults: UserDefaults) -> EmailConfirmation? {
+        guard let pending = pendingConfirmation else { return nil }
+        // A later signup with the same address has a new verification window.
+        return defaults.object(forKey: reminderKey) as? Date == pending.deadline ? nil : pending
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
-    @Published private(set) var profile: DJProfile?
+    @Published private(set) var profile: DJProfile? {
+        didSet {
+            if let profile, profile.pendingConfirmation == nil {
+                UserDefaults.standard.removeObject(forKey: profile.reminderKey)
+            }
+        }
+    }
     @Published private(set) var starting = true
     @Published private(set) var restoreError: String?
     @Published var path: [String] = []
@@ -15,6 +38,14 @@ final class AppState: ObservableObject {
 
     init(api: NextHitAPI = .configured) {
         self.api = api
+    }
+
+    var visibleConfirmation: EmailConfirmation? { profile?.visibleConfirmation(in: .standard) }
+
+    func hideConfirmation() {
+        guard let profile, let pending = profile.pendingConfirmation else { return }
+        objectWillChange.send()
+        UserDefaults.standard.set(pending.deadline, forKey: profile.reminderKey)
     }
 
     func restore() async {
@@ -58,7 +89,14 @@ final class AppState: ObservableObject {
     }
 
     func deleteAccount(proof: [String: String]) async throws {
-        try await api.deleteAccount(token: requireToken(), proof: proof)
+        let session = try requireToken()
+        let owner = profile
+        try await api.deleteAccount(token: session, proof: proof)
+        if let owner {
+            UserDefaults.standard.removeObject(forKey: owner.reminderKey)
+            UserDefaults.standard.removeObject(forKey: EventOrder.storageKey(owner))
+        }
+        guard token == session else { return }
         clearSession()
         try? SessionKeychain.clear()
     }
@@ -89,7 +127,12 @@ final class AppState: ObservableObject {
     }
 
     func setDefaultAlerts(_ mode: AlertMode) async throws {
-        profile = try await api.preferences(token: requireToken(), alerts: mode)
+        let session = try requireToken()
+        let updated = try await api.preferences(token: session, alerts: mode)
+        guard session == token else { return }
+        // A delayed alert response must never undo a newer email confirmation.
+        if profile?.pendingConfirmation == nil { profile?.alerts = updated.alerts }
+        else { profile = updated }
         if mode != .off { await enableAlerts() }
     }
 

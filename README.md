@@ -1,10 +1,10 @@
 # Next Hit
 
-Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. It reads public song metadata without playing audio.
+Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. The app displays guest requests as plain text.
 
 ## DJ accounts
 
-Choose **Create Account** and enter an email address and a password of 12–128 characters. DJs can open requests immediately. The first verification email is due 24 hours later. Use **Verify Email** in Events or Settings and enter the eight-digit code. A resend queues a new code and invalidates the old one. It keeps the original deadline.
+Choose **Create Account** and enter an email address and a password of 12–128 characters. DJs can open requests immediately. The first verification email is due 24 hours later. Use **Verify Email** in Events or Settings and enter the eight-digit code. Tap **×** on the Events reminder to dismiss it on this device. Verification remains available in Settings until the deadline, and the reminder disappears on verification. A resend queues a new code and invalidates the old one. It keeps the original deadline.
 
 DJs can delete their own accounts in **Settings → Delete Account** after reauthentication and a final confirmation. The server also deletes unverified accounts seven days after signup, even if used. Verified accounts expire after 365 days without authenticated DJ activity. Each authenticated DJ request restarts that clock. Guest scans and song requests do not count. Existing DJs receive a full year from migration. Expiry immediately blocks DJ and guest access. The next 15-minute cleanup removes the account, sessions, recovery codes, devices, events and requests from the live database.
 
@@ -20,10 +20,16 @@ DJs can delete their own accounts in **Settings → Delete Account** after reaut
 
 - Sign in with your DJ email and password. Existing access keys still work in the Password field.
 - For a live set, tap **New Event**, choose a request window and tap **Create & Open Requests**. For advance printing, use **Save as Draft**. Guests can scan the same code before and after you tap **Open Requests**. A draft has no running timer.
-- Link requests are saved before looking up the title and artist. The Worker checks public provider metadata for up to three seconds. Guest-entered details take priority. If a service blocks the lookup or omits credits, the DJ can still open the original link.
-- Share **Guest QR** from the queue. Guests can type a song title and optional artist, or switch to **Paste a link**. If they scanned early, they can tap **Check again** or return to the tab after requests open.
-- **All** keeps songs in arrival order. **Waiting** shows pending songs, **Next** shows songs marked Play Next, and **History** shows played and skipped songs. Tap a row for its original links and status actions, or swipe for shortcuts.
+- Share **Guest QR** from the queue. Guests enter a song title and optional artist. The page and the API reject web addresses. Guests who scanned early can tap **Check again** or return to the tab after requests open.
+- Press and hold an event until it lifts, then drag it above or below any other event. VoiceOver offers **Move Up** and **Move Down**. Each DJ’s order is saved on that device. New events appear at the top of a custom order.
+- **All** keeps songs in arrival order. **Waiting** shows pending songs, **Next** shows songs marked Play Next, and **History** shows played and skipped songs. Tap a row for status actions or swipe for shortcuts.
 - Use the queue’s **…** menu for alerts or **Close Requests**. Closing early is permanent. The queue remains available to the DJ until the original cutoff.
+
+## Exporting songs
+
+Open **Settings → Export Songs**. Leave **All Events** on to export every available queue with requests, or switch it off and select one event. **Include Song Status** adds the DJ’s decisions. Tap **Save PDF to Files** and choose a folder. The iPhone builds the report locally from fresh queue data and stops if any selected queue fails to load.
+
+The PDF groups requests by event, lists songs in arrival order and shows repeat counts. It excludes QR codes, guest URLs and DJ account details. Export before the original request window ends, even when you close an event early. Expired queues cannot be recovered in the app. Files you save remain in your chosen folder after expiry or account deletion.
 
 ## Run locally
 
@@ -44,7 +50,7 @@ Open `ios/NextHit.xcodeproj` in Xcode 16 or newer and run the **NextHit** scheme
 
 ## D1 and expiration
 
-The migration creates DJ, event, song, and individual request records. Each guest link is scoped to one event. All DJ reads and mutations check the authenticated owner. Requests match by an explicit track ID or a unique, normalized title-and-artist pair. Remixes and live versions keep their qualifiers. Links without a known track ID are treated as opaque, and every original submitted link is retained.
+The migration creates DJ, event, song, and individual request records. Each guest link is scoped to one event. All DJ reads and mutations check the authenticated owner. Requests with an artist match by a unique, normalized title-and-artist pair. Title-only requests stay separate. Remixes and live versions keep their qualifiers. Legacy link fields are ignored and expire with their event.
 
 Opening requests sets the cutoff from the server clock. **Create & Open Requests** saves a draft and immediately calls the same open action. If the opening response is lost, check the saved queue before retrying. Closing early blocks submissions while retaining the DJ queue until that cutoff. The default event cap is 150 accepted requests, configurable up to 250. Defaults are eight accepted requests per IP and event per rolling minute, with a 30-per-IP rolling limit across events. Rate and capacity messages preserve the guest’s entry for a retry. D1 stores a keyed IP digest, without storing the raw IP address.
 
@@ -66,10 +72,10 @@ Select **verify_accounts** to check the service after deployment, or **verificat
 
 ## Verification
 
-- `npm test` tests the Worker against an isolated local D1 instance. It covers simultaneous same-name events, account isolation, provider links, idempotent retries, duplicate counts, distinct versions, rate limits and capacity, early closure, all cutoff durations, cleanup using a test clock, and alert preferences and delivery rules with a mock APNs response.
+- `npm test` tests the Worker against an isolated local D1 instance. It covers simultaneous same-name events, account isolation, rejection of web addresses, handling of old requests, idempotent retries, duplicate counts, distinct versions, rate limits and capacity, early closure, all cutoff durations, cleanup using a test clock, and alert preferences and delivery rules with a mock APNs response.
 - With local D1 and the Worker running, `CHROMIUM_BIN=/path/to/chromium npm run test:browser` exercises draft QR access, tab returns, opening, saving after a lost response, typed entry, and closing in a 320px viewport at 125% text. It also checks the header at 150%.
-- Swift core tests cover stable row order, queue filters, the New marker, alert routing and foreground suppression. The portable Swift API client was also exercised against the running Worker.
+- Swift core tests cover event reordering, stable queue order, queue filters, the New marker, alert routing and foreground suppression. The portable Swift API client was also exercised against the running Worker.
 - Run Product → Test on an available small iPhone simulator. In Larger Text settings, enable Larger Accessibility Sizes and repeat the sign-in, create, QR share, queue, and song-action flows. With enough requests to scroll, stop partway down, submit a new song and a repeat from the guest page, then compare the visible row before and after the next update. Verify that a locked phone stops polling and that airplane mode preserves the last queue with a stale message. Decode the shared PDF’s QR using a second camera.
 - The iPhone simulator workflow builds and runs XCTest on macOS. Its **NextHit-screens** artifact captures sample screens with synthetic data at standard and larger text sizes. A signed iPhone is needed to verify notification permission, real APNs delivery from Cloudflare, foreground suppression, and tap routing end to end.
 
-The original prototype informed the `/r/…` guest URL pattern, provider coverage, and request confirmation flow.
+Simulator tests also check account-specific reminder dismissal, PDF pagination, status visibility and the absence of link annotations.

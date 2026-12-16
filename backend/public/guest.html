@@ -7,16 +7,13 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Next Hit · Song requests</title>
   <link rel="icon" href="/mark.png?v=3" type="image/png">
-  <link rel="stylesheet" href="/guest.css?v=4">
-  <script type="module" src="/guest.js?v=3"></script>
+  <link rel="stylesheet" href="/guest.css?v=5">
+  <script type="module" src="/guest.js?v=4"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="note" viewBox="0 0 24 24">
       <path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="5.5" cy="17.5" rx="3.5" ry="3"/><ellipse cx="17.5" cy="15.5" rx="3.5" ry="3"/>
-    </symbol>
-    <symbol id="link" viewBox="0 0 24 24">
-      <path d="m9.5 14.5 5-5M7 12l-2 2a4.24 4.24 0 0 0 6 6l3.5-3.5M17 12l2-2a4.24 4.24 0 0 0-6-6L9.5 7.5"/>
     </symbol>
     <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
@@ -59,36 +56,21 @@
         <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg><span>Try again</span>
       </button>
       <form id="form" hidden novalidate>
-        <fieldset class="methods">
-          <legend class="sr-only">Request method</legend>
-          <input type="radio" id="choose-song" name="method" value="song" checked>
-          <label for="choose-song"><svg class="icon" aria-hidden="true"><use href="#note"/></svg>Type a song</label>
-          <input type="radio" id="choose-link" name="method" value="link">
-          <label for="choose-link"><svg class="icon" aria-hidden="true"><use href="#link"/></svg>Paste a link</label>
-        </fieldset>
-        <div id="song-slot">
-          <div id="song-fields" class="fields">
+        <div class="fields">
+          <div>
             <label for="song-title">Song title</label>
-            <input id="song-title" type="text" maxlength="150" enterkeyhint="next" placeholder="e.g. Get Lucky">
-            <label for="song-artist">Artist <span class="optional">Optional</span></label>
-            <input id="song-artist" type="text" maxlength="120" enterkeyhint="send" placeholder="e.g. Daft Punk">
+            <input id="song-title" type="text" required maxlength="150" enterkeyhint="next" placeholder="e.g. Get Lucky" aria-errormessage="form-error">
           </div>
-        </div>
-        <div id="link-fields" class="fields" hidden>
-          <label for="music-link">Song link</label>
-          <input id="music-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…" maxlength="2048" aria-describedby="services">
-          <p id="services" class="hint">Spotify, Apple Music, YouTube, Amazon Music or Pandora</p>
-          <details id="add-details">
-            <summary><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Add title and artist <span class="optional">Optional</span></summary>
-            <div id="detail-slot"></div>
-          </details>
+          <div>
+            <label for="song-artist">Artist <span class="optional">Optional</span></label>
+            <input id="song-artist" type="text" maxlength="120" enterkeyhint="send" placeholder="e.g. Daft Punk" aria-errormessage="form-error">
+          </div>
         </div>
         <p id="form-error" class="error" role="alert" hidden></p>
         <button id="send" type="submit">
           <svg class="icon" aria-hidden="true"><use href="#send-icon"/></svg>
           <span>Send Request</span>
         </button>
-        <p class="footnote">The DJ decides what plays.</p>
       </form>
       <button id="another" type="button" hidden>
         <svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Request another song

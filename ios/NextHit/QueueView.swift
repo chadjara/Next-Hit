@@ -496,13 +496,13 @@ struct QueueRow: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
         layout {
             VStack(alignment: .leading, spacing: 4) {
-                Text(song.displayTitle)
+                Text(verbatim: song.displayTitle)
                     .font(Booth.type(18, relativeTo: .headline, strong: true))
                     .tracking(-0.3)
                     .foregroundStyle(Booth.ink)
                     .lineLimit(size.isAccessibilitySize ? 4 : 2)
-                if let artist = song.artist {
-                    Text(artist)
+                if let subtitle = song.displaySubtitle {
+                    Text(verbatim: subtitle)
                         .font(Booth.type(15, relativeTo: .subheadline))
                         .foregroundStyle(Booth.muted)
                         .lineLimit(size.isAccessibilitySize ? 3 : 1)
@@ -515,7 +515,6 @@ struct QueueRow: View {
                         Text(song.status.label)
                     }
                     .foregroundStyle(song.status == .next ? Booth.violet : Booth.muted)
-                    if !song.links.isEmpty { Image(systemName: "link").foregroundStyle(Booth.muted) }
                     if !size.isAccessibilitySize { newBadge }
                 }
                 .font(Booth.type(13, relativeTo: .footnote, strong: song.status == .next))
@@ -540,7 +539,13 @@ struct QueueRow: View {
         .frame(minHeight: 52, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(song.displayTitle), \(song.artist ?? "artist unavailable"), \(song.count) \(song.count == 1 ? "request" : "requests"), \(song.status.label)\(isNew ? ", new activity" : "")")
+        .accessibilityLabel(Text(verbatim: spokenLabel))
+    }
+
+    private var spokenLabel: String {
+        let parts: [String?] = [song.displayTitle, song.displaySubtitle, song.requestLabel,
+                                song.status.label, isNew ? "New activity" : nil]
+        return parts.compactMap { $0 }.joined(separator: ", ")
     }
 
     private var newBadge: some View {
@@ -564,11 +569,16 @@ struct SongActions: View {
         NavigationStack {
             List {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(song.displayTitle)
+                    Text(verbatim: song.displayTitle)
                         .font(Booth.type(22, relativeTo: .title2, strong: true))
                         .accessibilityAddTraits(.isHeader)
-                    if let artist = song.artist { BoothMessage(text: artist) }
-                    Text(song.count == 1 ? "1 request" : "\(song.count) requests")
+                    if let subtitle = song.displaySubtitle {
+                        Text(verbatim: subtitle)
+                            .font(Booth.type(15, relativeTo: .subheadline))
+                            .foregroundStyle(Booth.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(song.requestLabel)
                         .foregroundStyle(Booth.accent)
                         .font(Booth.type(14, relativeTo: .footnote, strong: true))
                         .padding(.top, 5)
@@ -585,20 +595,6 @@ struct SongActions: View {
                         }
                         .buttonStyle(BoothTapStyle())
                         .boothRow()
-                    }
-                }
-                if !song.links.isEmpty {
-                    Section("Original links") {
-                        ForEach(Array(song.links.enumerated()), id: \.offset) { index, link in
-                            Link(destination: link.url) {
-                                Label(song.links.count == 1 ? "Open in \(link.service)" : "\(link.service) · Link \(index + 1)",
-                                      systemImage: "arrow.up.right.square")
-                                    .font(Booth.type(16))
-                                    .frame(minHeight: 44, alignment: .leading)
-                            }
-                            .accessibilityHint("Opens the original link")
-                            .boothRow()
-                        }
                     }
                 }
             }

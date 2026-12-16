@@ -128,28 +128,35 @@ test("isolates simultaneous same-name events, with independent draft guest QR li
   assert.equal((await dj(eventAction(second, "queue"), "GET", undefined, b)).body.songs[0].title, "Private to second event");
 });
 
-test("accepts five providers and typed songs, groups clear repeats, and keeps versions distinct", async t => {
-  t.mock.method(globalThis, "fetch", async url => {
-    if (String(url).startsWith("https://open.spotify.com/embed/track/")) {
-      assert.equal(url, "https://open.spotify.com/embed/track/2grjqo0Frpf2okJLNjiUJV");
-      const entity = { type: "track", id: "2grjqo0Frpf2okJLNjiUJV", name: "Get Lucky", artists: [{ name: "Daft Punk" }] };
-      const state = { props: { pageProps: { state: { data: { entity } } } } };
-      return new Response(`<script id="__NEXT_DATA__">${JSON.stringify(state)}</script>`);
-    }
-    throw new Error("Provider offline");
-  });
-  const services = [
-    ["youtube", "https://www.youtube.com/watch?v=Gs069dndIYk&t=2"],
-    ["amazon", "https://music.amazon.com/albums/B000000000?trackAsin=B000000001"],
-    ["apple", "https://music.apple.com/us/album/song/144081?i=144082"],
-    ["spotify", "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJV?si=one"],
-    ["pandora", "https://www.pandora.com/artist/an-artist/an-album/a-song/TR12345"]
-  ];
-  for (const [index, [, url]] of services.entries()) {
-    const response = await guest(mainCode, { url }, `203.0.113.${50 + index}`);
-    assert.equal(response.status, 201);
-    if (index === 3) assert.equal(response.body.artist, "Daft Punk");
+test("requires a title, rejects links in every field and never contacts a music provider", async t => {
+  const outbound = t.mock.method(globalThis, "fetch", () => { throw Error("Unexpected request"); });
+  for (const url of [
+    "https://youtu.be/Gs069dndIYk", "https://music.amazon.com/tracks/B000000001",
+    "https://music.apple.com/us/album/song/144081?i=144082",
+    "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJV",
+    "https://www.pandora.com/track/TR12345", "https://example.test"
+  ]) {
+    assert.equal((await guest(mainCode, { url })).status, 400);
+    assert.equal((await guest(mainCode, { title: "September", url })).status, 400);
   }
+  for (const text of [
+    "See www.example.test", "bit.ly/example", "listen at example.com", "https://localhost",
+    "[Listen](https://example.test)", "spotify:track:example", "//example.test",
+    "https%3A%2F%2Fexample%2Etest", "127.0.0.1/path", "ｈｔｔｐｓ：／／example．com",
+    "foo\u200b.\u200btest", "mailto:hello@example.test", "javascript:alert(1)", "例子。测试"
+  ]) {
+    assert.equal((await guest(mainCode, {title: text})).status, 400, text);
+    assert.equal((await guest(mainCode, {title: "Song", artist: text})).status, 400, text);
+  }
+  for (const fields of [{artist:"Artist"}, {title:"  "}, {title:"x", links:[]},
+                        {title:"Song", link:"example.test"}, {title:"Song", url:123}]) {
+    assert.equal((await guest(mainCode, fields)).status, 400);
+  }
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal((await dj(eventAction(open, "queue"), "GET")).body.event.requestCount, 0);
+});
+
+test("text requests group clear repeats and keep versions and title-only requests distinct", async () => {
   const replayID = crypto.randomUUID();
   const input = { submissionId: replayID, title: "September", artist: "Earth, Wind & Fire" };
   const results = await Promise.all([
@@ -163,30 +170,23 @@ test("accepts five providers and typed songs, groups clear repeats, and keeps ve
     { title: "September (Remix)", artist: "Earth, Wind & Fire" },
     { title: "September" },
     { title: "September" },
-    { url: "https://youtu.be/Gs069dndIYk?si=next", title: "September", artist: "Earth, Wind & Fire" },
-    { url: "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJA", title: "September", artist: "Earth, Wind & Fire" },
-    { url: "https://open.spotify.com/track/2grjqo0Frpf2okJLNjiUJB", title: "September", artist: "Earth, Wind & Fire" }
+    // An open tab from the previous release includes a blank URL field.
+    { title: "Mr. Brightside", artist: "The Killers", url: "" },
+    { title: "T.N.T.", artist: "AC/DC" },
+    { title: "Scream & Shout", artist: "will.i.am" }
   ]) assert.equal((await guest(mainCode, body, "203.0.113.65")).status, 201);
   const snapshot = (await dj(eventAction(open, "queue"), "GET")).body;
-  assert.equal(snapshot.event.requestCount, 14);
-  assert.equal(snapshot.songs[3].title, "Get Lucky");
-  assert.equal(snapshot.songs[3].artist, "Daft Punk");
-  assert.equal(snapshot.songs.reduce((sum, song) => sum + song.count, 0), 14);
-  assert.deepEqual(snapshot.songs.slice(0, 5).map(song => [song.links[0].provider, song.links[0].url]), services);
+  assert.equal(snapshot.event.requestCount, 9);
+  assert.equal(snapshot.songs.reduce((sum, song) => sum + song.count, 0), 9);
+  assert.ok(snapshot.songs.every(song => song.links.length === 0));
+  const savedLinks = await db.prepare("SELECT COUNT(*) AS n FROM requests WHERE url IS NOT NULL OR track_key IS NOT NULL OR provider IS NOT NULL").first();
+  assert.equal(savedLinks.n, 0);
   assert.equal(snapshot.songs[0].count, 2);
   assert.equal(snapshot.songs[0].title, "September");
   assert.ok(snapshot.songs.some(song => song.title === "September (Live)" && song.count === 1));
   assert.ok(snapshot.songs.some(song => song.title === "September (Remix)" && song.count === 1));
   assert.equal(snapshot.songs.filter(song => song.title === "September" && !song.artist).length, 2);
-  assert.equal(snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJA"))).count, 1);
-  assert.notEqual(
-    snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJA"))).id,
-    snapshot.songs.find(song => song.links.some(link => link.url.endsWith("UJB"))).id
-  );
   assert.deepEqual(snapshot.songs.map(song => song.firstSequence), snapshot.songs.map(song => song.firstSequence).toSorted((x, y) => x - y));
-  for (const url of ["https://open.spotify.com.evil.test/track/example", "https://youtube.com/playlist?list=abc", "https://music.apple.com/us/album/album/123", "http://youtu.be/Gs069dndIYk"]) {
-    assert.equal((await guest(mainCode, { url })).status, 400);
-  }
   const song = snapshot.songs[0];
   const markPath = eventAction(open, `songs/${song.id}`);
   assert.equal((await dj(markPath, "PATCH", { status: "played" }, b)).status, 404);
@@ -301,24 +301,27 @@ test("notification mode and override scope alerts to current owner, open events 
   assert.equal(await db.prepare("SELECT token FROM devices WHERE token=?").bind(bDevice).first(), null);
 });
 
-test("reads Apple song IDs and YouTube credits without following untrusted redirects", async t => {
-  const { musicLink } = await import("../src/validation.mjs");
-  const { songDetails } = await import("../src/metadata.mjs");
-  const mock = t.mock.method(globalThis, "fetch", async url => {
-    if (url === "https://itunes.apple.com/lookup?id=456&country=gb") {
-      return Response.json({ results: [{ trackId: 456, trackName: "September", artistName: "Earth, Wind & Fire" }] });
-    }
-    if (url.startsWith("https://www.youtube.com/oembed")) {
-      return Response.json({ title: "Daft Punk - Get Lucky (Official Audio)" });
-    }
-    return Response.redirect("https://example.org/");
-  });
-  const resolve = url => songDetails(musicLink(url));
-  assert.deepEqual(await resolve("https://music.apple.com/gb/album/song/123?i=456"),
-    { title: "September", artist: "Earth, Wind & Fire" });
-  assert.deepEqual(await resolve("https://youtu.be/Gs069dndIYk"), { title: "Get Lucky", artist: "Daft Punk" });
-  assert.deepEqual(await resolve("https://spotify.link/abc"), {});
-  assert.equal(mock.mock.callCount(), 3);
+test("old URL-only entries and embedded addresses are safe on queue refresh and retry", async () => {
+  const event = (await dj("events", "POST", { name: "Earlier requests" })).body;
+  await dj(eventAction(event, "open"), "POST");
+  const submissionId = crypto.randomUUID();
+  const url = "https://example.test/old";
+  for (const [index, [title, artist]] of [[null, null], ["One", url], [url, "Artist"]].entries()) {
+    const id = crypto.randomUUID();
+    await db.prepare(`INSERT INTO requests
+        (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, url, provider, track_key)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, event.id, id, index === 1 ? submissionId : crypto.randomUUID(), index+1, now, "test",
+        title, artist, url, "spotify", "short:" + url).run();
+  }
+  const snapshot = (await dj(eventAction(event, "queue"), "GET")).body;
+  assert.equal(snapshot.event.requestCount, 3);
+  assert.deepEqual(snapshot.songs.map(s => [s.title, s.artist, s.links]),
+    [[null, null, []], ["One", null, []], [null, "Artist", []]]);
+  assert.ok(!JSON.stringify(snapshot).includes(url));
+  const replay = await guest(codeFor(event), {submissionId, title:"One"});
+  assert.equal(replay.status, 201);
+  assert.deepEqual(replay.body, {saved:true, title:"One", artist:null});
 });
 
 test("email ownership, single-use codes, session rotation and permanent deletion", async t => {

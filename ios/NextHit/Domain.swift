@@ -109,23 +109,6 @@ enum QueueFilter: String, CaseIterable, Identifiable {
     }
 }
 
-struct SongLink: Decodable, Identifiable, Equatable {
-    let url: URL
-    let provider: String
-    var id: URL { url }
-
-    var service: String {
-        switch provider {
-        case "youtube": "YouTube"
-        case "amazon": "Amazon Music"
-        case "apple": "Apple Music"
-        case "spotify": "Spotify"
-        case "pandora": "Pandora"
-        default: "Music link"
-        }
-    }
-}
-
 struct Song: Decodable, Identifiable, Equatable {
     let id: String
     let title: String?
@@ -134,10 +117,21 @@ struct Song: Decodable, Identifiable, Equatable {
     let status: SongStatus
     let firstSequence: Int
     let lastSequence: Int
-    let links: [SongLink]
 
+    // Older requests may have no song details. Their original number stays stable across filters.
     var displayTitle: String {
-        title ?? links.first.map { "\($0.service) link" } ?? "Untitled request"
+        nonempty(title) ?? "Request #\(firstSequence)"
+    }
+
+    var displaySubtitle: String? {
+        nonempty(artist) ?? (nonempty(title) == nil ? "Song details unavailable" : nil)
+    }
+
+    var requestLabel: String { count == 1 ? "1 request" : "\(count) requests" }
+
+    private func nonempty(_ text: String?) -> String? {
+        guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
     }
 }
 

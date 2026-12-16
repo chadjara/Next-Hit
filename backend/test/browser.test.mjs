@@ -21,7 +21,7 @@ async function api(path, method, body, token) {
   return result;
 }
 
-test("small iPhone guest flow at 125% text, including draft, confirmation after save, and early closure", async () => {
+test("small iPhone guest flow accepts song text and preserves draft, retry and closure states", async () => {
   assert.ok(browserPath, "Set CHROMIUM_BIN to an installed Chromium executable.");
   const { token } = await api("sign-in", "POST", { email, accessKey: invitation() });
   const draft = await api("events", "POST", { name: "Harper & Miles", duration: 48 }, token);
@@ -57,17 +57,38 @@ test("small iPhone guest flow at 125% text, including draft, confirmation after 
     await page.getByRole("button", { name: "Check again" }).click();
     await page.getByRole("heading", { name: "Request a song" }).waitFor();
     const send = page.getByRole("button", { name: "Send Request" });
+    const title = page.getByLabel("Song title");
+    const artist = page.getByLabel("Artist");
+    assert.equal(await page.locator(".footnote, #link-fields, input[type=url]").count(), 0);
+    assert.equal(await page.getByText(/the DJ decides what plays/i).count(), 0);
+    assert.deepEqual(await page.locator("#form input").evaluateAll(inputs => inputs.map(input => input.id)),
+      ["song-title", "song-artist"]);
     assert.ok((await send.boundingBox()).height >= 44);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.NEXT_HIT_GUEST_SCREENSHOT) await page.screenshot({ path: process.env.NEXT_HIT_GUEST_SCREENSHOT, fullPage: true });
 
+    const apiPath = `/api/guest/${path.split("/").at(-1)}`;
+    const apiRoute = `**${apiPath}`;
+    const submissions = [];
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === apiPath) {
+        submissions.push(request.postDataJSON());
+      }
+    });
     await send.click();
     await page.getByRole("alert").getByText("Enter a song title.").waitFor();
-    await page.getByText("Paste a link", { exact: true }).click();
+    await title.fill("https://youtu.be/Gs069dndIYk");
     await send.click();
-    await page.getByRole("alert").getByText("Paste a song link.").waitFor();
-    await page.getByLabel("Song link").fill("https://youtu.be/Gs069dndIYk");
-    const apiRoute = `**/api/guest/${path.split("/").at(-1)}`;
+    await page.getByRole("alert").getByText("Remove the web address and enter the song title.").waitFor();
+    assert.equal(await title.getAttribute("aria-invalid"), "true");
+    await title.fill("  Get Lucky  ");
+    await artist.fill("open.spotify.com/artist/example");
+    await send.click();
+    await page.getByRole("alert").getByText("Remove the web address and enter the artist name, or leave it blank.").waitFor();
+    assert.equal(await artist.getAttribute("aria-invalid"), "true");
+    assert.equal(submissions.length, 0);
+    await artist.fill("");
+
     // Let the first POST arrive, but lose the successful response. A retry must not create a second request.
     await page.route(apiRoute, async route => {
       await route.fetch();
@@ -78,21 +99,25 @@ test("small iPhone guest flow at 125% text, including draft, confirmation after 
     assert.equal(await page.getByRole("heading", { name: "Request sent" }).count(), 0);
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    await page.getByText("“Get Lucky” is in the DJ’s queue.").waitFor();
+    assert.equal(submissions.length, 2);
+    assert.deepEqual(submissions[0], { submissionId: submissions[1].submissionId, title: "Get Lucky", artist: "" });
+    assert.deepEqual(submissions[0], submissions[1]);
 
     await page.getByRole("button", { name: "Request another song" }).click();
-    assert.ok(await page.getByRole("radio", { name: "Type a song" }).isChecked());
-    await page.getByLabel("Song title").fill("September");
-    await page.getByLabel("Artist").fill("Earth, Wind & Fire");
+    assert.equal(await title.inputValue(), "");
+    assert.equal(await artist.inputValue(), "");
+    await title.fill("September");
+    await artist.fill("Earth, Wind & Fire");
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
     await page.getByText("“September” by Earth, Wind & Fire is in the DJ’s queue.").waitFor();
     const queue = await api(`events/${draft.id}/queue`, "GET", undefined, token);
     assert.equal(queue.event.requestCount, 2);
-    assert.equal(queue.songs[1].title, "September");
+    assert.ok(queue.songs.some(song => song.title === "September" && song.artist === "Earth, Wind & Fire"));
     await page.getByRole("button", { name: "Request another song" }).click();
-    await page.getByText("Paste a link", { exact: true }).click();
     await api(`events/${draft.id}/close`, "POST", undefined, token);
-    await page.getByLabel("Song link").fill("https://youtu.be/Gs069dndIYk");
+    await title.fill("Around the World");
     await send.click();
     await page.getByRole("heading", { name: "Requests are closed" }).waitFor();
     assert.deepEqual(errors, []);

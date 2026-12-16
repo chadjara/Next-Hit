@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+extension EventOrder {
+    static func storageKey(_ profile: DJProfile) -> String {
+        "eventOrder.\(profile.preferencesID)"
+    }
+}
+
 struct EventsView: View {
     @ObservedObject var app: AppState
     @State private var events: [EventSummary] = []
@@ -19,8 +25,10 @@ struct EventsView: View {
         EventListContent(events: events, onCreate: { sheet = .create },
                          onSettings: { sheet = .settings }, fetched: fetched, error: error,
                          retry: { Task { await load() } },
-                         pendingConfirmation: app.profile?.pendingConfirmation,
-                         onConfirm: { sheet = .confirm })
+                         pendingConfirmation: app.visibleConfirmation,
+                         onConfirm: { sheet = .confirm }, onHideConfirmation: app.hideConfirmation,
+                         onOpen: { app.path.append($0) },
+                         onReorder: { arrange(events, customOrder: $0) })
             .task(id: app.path.isEmpty && scenePhase == .active) {
                 if app.path.isEmpty && scenePhase == .active { await load() }
             }
@@ -38,7 +46,7 @@ struct EventsView: View {
                         app.path.append(created.id)
                     }
                 case .settings:
-                    NotificationSettings(app: app)
+                    NotificationSettings(app: app, events: events)
                 case .confirm:
                     if let profile = app.profile, let pending = profile.pendingConfirmation {
                         AccountSheet(app: app, action: .confirm(deadline: pending.deadline), email: profile.email)
@@ -50,17 +58,39 @@ struct EventsView: View {
             }
     }
 
+    private func arrange(_ updated: [EventSummary], customOrder: [String]? = nil) {
+        guard let profile = app.profile else { return }
+        let key = EventOrder.storageKey(profile)
+        let defaults = UserDefaults.standard
+        let saved = defaults.stringArray(forKey: key) ?? []
+        let order = customOrder ?? saved
+        let ids = updated.map(\.id)
+        // Keep the original open-first presentation until the DJ moves an event.
+        guard !order.isEmpty, !Set(ids).isDisjoint(with: order) else {
+            if !saved.isEmpty { defaults.removeObject(forKey: key) }
+            events = [EventPhase.open, .draft, .closed].flatMap { phase in
+                updated.filter { $0.state == phase }
+            }
+            return
+        }
+        let arranged = EventOrder.reconcile(ids, saved: order)
+        let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        events = arranged.compactMap { byID[$0] }
+        if arranged != saved { defaults.set(arranged, forKey: key) }
+    }
+
     private func load() async {
         refreshID += 1
         let current = refreshID
+        let session = app.token
         do {
             let updated = try await app.api.events(token: app.requireToken())
-            guard current == refreshID, !Task.isCancelled else { return }
-            events = updated
+            guard current == refreshID, session == app.token, !Task.isCancelled else { return }
+            arrange(updated)
             fetched = true
             error = nil
         } catch {
-            guard current == refreshID, !Task.isCancelled else { return }
+            guard current == refreshID, session == app.token, !Task.isCancelled else { return }
             app.handleAuthError(error)
             self.error = "Couldn’t update your events. Check your connection and try again."
         }
@@ -76,10 +106,13 @@ struct EventListContent: View {
     var retry: () -> Void = {}
     var pendingConfirmation: EmailConfirmation?
     var onConfirm: () -> Void = {}
+    var onHideConfirmation: (() -> Void)? = nil
+    var onOpen: (String) -> Void = { _ in }
+    var onReorder: ([String]) -> Void = { _ in }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+        List {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     BoothBrand()
                     Spacer()
@@ -97,7 +130,7 @@ struct EventListContent: View {
                 Divider().overlay(Booth.line)
 
                 if let pendingConfirmation {
-                    ConfirmationNotice(pending: pendingConfirmation, onConfirm: onConfirm)
+                    ConfirmationNotice(pending: pendingConfirmation, onConfirm: onConfirm, onHide: onHideConfirmation)
                         .padding(.top, 18)
                 }
 
@@ -118,15 +151,6 @@ struct EventListContent: View {
                     }
                     .padding(.top, 28)
                     .padding(.bottom, 12)
-                    ForEach([EventPhase.open, .draft, .closed], id: \.rawValue) { phase in
-                        ForEach(events.filter { $0.state == phase }) { event in
-                            NavigationLink(value: event.id) {
-                                EventRow(event: event)
-                            }
-                            .buttonStyle(BoothTapStyle())
-                            Divider().overlay(Booth.line)
-                        }
-                    }
                 } else if fetched && error == nil {
                     VStack(spacing: 12) {
                         if pendingConfirmation == nil {
@@ -148,14 +172,45 @@ struct EventListContent: View {
                     .padding(.vertical, pendingConfirmation == nil ? 52 : 32)
                 }
             }
-            .frame(maxWidth: 540)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
+            .modifier(EventListMargins())
+
+            // A single movable section lets a DJ cross status boundaries. List owns
+            // the hold, cancellation, edge scrolling and drop, including during refresh.
+            ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+                VStack(spacing: 0) {
+                    EventRow(event: event, canMove: events.count > 1, onOpen: onOpen)
+                        .accessibilityActions {
+                            if index > 0 {
+                                Button("Move Up") { move(index, to: index - 1) }
+                            }
+                            if index + 1 < events.count {
+                                Button("Move Down") { move(index, to: index + 1) }
+                            }
+                        }
+                    Divider().overlay(Booth.line)
+                }
+                .modifier(EventListMargins())
+                .moveDisabled(events.count < 2)
+            }
+            .onMove { indices, destination in
+                guard let source = indices.first else { return }
+                // List reports an insertion boundary before removing the source.
+                move(source, to: destination > source ? destination - 1 : destination)
+            }
         }
+        .listStyle(.plain)
+        .listRowSpacing(0)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .background(Booth.background.ignoresSafeArea())
         .navigationTitle("Events")
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func move(_ source: Int, to destination: Int) {
+        let ids = events.map(\.id)
+        let changed = EventOrder.moved(ids, from: source, to: destination)
+        if changed != ids { onReorder(changed) }
     }
 
     private var heading: some View {
@@ -171,9 +226,22 @@ struct EventListContent: View {
     }
 }
 
+private struct EventListMargins: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: 540)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
 private struct ConfirmationNotice: View {
     let pending: EmailConfirmation
     let onConfirm: () -> Void
+    let onHide: (() -> Void)?
 
     var body: some View {
         // Change the prompt at each server-provided date without polling the API.
@@ -181,11 +249,28 @@ private struct ConfirmationNotice: View {
             let stage = pending.stage(at: timeline.date)
             let deadline = pending.deadline.formatted(date: .abbreviated, time: .shortened)
             VStack(alignment: .leading, spacing: 8) {
-                Label(stage == .scheduled ? "Email confirmation scheduled" : "Email confirmation",
-                      systemImage: "envelope.badge")
-                    .font(Booth.type(15, relativeTo: .subheadline, strong: true))
-                    .foregroundStyle(Booth.violet)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 8) {
+                    Label(stage == .scheduled ? "Email confirmation scheduled" : "Email confirmation",
+                          systemImage: "envelope.badge")
+                        .font(Booth.type(15, relativeTo: .subheadline, strong: true))
+                        .foregroundStyle(Booth.violet)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if let onHide {
+                        Button(action: onHide) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Booth.ink)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(BoothTapStyle())
+                        .padding(.trailing, -12)
+                        .padding(.top, -12)
+                        .accessibilityLabel("Dismiss email reminder")
+                        .accessibilityHint("You can still verify your email in Settings.")
+                    }
+                }
                 switch stage {
                 case .scheduled:
                     let start = pending.dueAt.formatted(date: .abbreviated, time: .shortened)
@@ -208,9 +293,50 @@ private struct ConfirmationNotice: View {
 
 private struct EventRow: View {
     let event: EventSummary
+    let canMove: Bool
+    let onOpen: (String) -> Void
     @Environment(\.dynamicTypeSize) private var size
+    @State private var lifting = false
 
     var body: some View {
+        Button {
+            if !lifting { onOpen(event.id) }
+        } label: {
+            details
+        }
+        .buttonStyle(EventPressStyle(canMove: canMove, lifting: $lifting))
+    }
+
+    // Observe the button’s native press instead of adding a second gesture that
+    // can intercept scrolling or compete with the list's reorder recognizer.
+    private struct EventPressStyle: ButtonStyle {
+        let canMove: Bool
+        @Binding var lifting: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        func makeBody(configuration: Configuration) -> some View {
+            let moving = lifting && !reduceMotion
+            return configuration.label
+                .modifier(BoothPress(isPressed: configuration.isPressed && !lifting, scale: 0.98))
+                .background(lifting ? Booth.field : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+                .scaleEffect(moving ? 1.015 : 1)
+                .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.3), value: lifting)
+                .phaseAnimator([0.0, -1.0, 0.7, 0.0], trigger: lifting) { content, tilt in
+                    content.rotationEffect(.degrees(moving ? tilt : 0))
+                } animation: { _ in .easeInOut(duration: 0.055) }
+                .sensoryFeedback(.impact(weight: .light), trigger: lifting) { _, began in began }
+                .task(id: configuration.isPressed) {
+                    guard canMove && configuration.isPressed else {
+                        lifting = false
+                        return
+                    }
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    lifting = true
+                }
+        }
+    }
+
+    private var details: some View {
         HStack(spacing: 14) {
             if size < .xxLarge {
                 Vinyl(diameter: 56, label: event.state == .open ? Booth.accent : Booth.violet)
@@ -419,17 +545,29 @@ struct NotificationHint: View {
 struct NotificationSettings: View {
     @State private var accountAction: AccountAction?
     @ObservedObject var app: AppState
+    let events: [EventSummary]
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
     @State private var error: String?
+    @State private var showExport = false
 
     var body: some View {
         NavigationStack {
             List {
-                if let pending = app.profile?.pendingConfirmation {
-                    ConfirmationNotice(pending: pending) {
-                        accountAction = .confirm(deadline: pending.deadline)
+                Section("Song requests") {
+                    Button { showExport = true } label: {
+                        HStack {
+                            Label("Export Songs", systemImage: "square.and.arrow.up")
+                            Spacer()
+                            Text("PDF").font(Booth.type(14, relativeTo: .subheadline))
+                            Image(systemName: "chevron.right").font(.caption)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(BoothTapStyle())
+                    .foregroundStyle(Booth.accent)
                     .disabled(busy)
                     .boothRow()
                 }
@@ -453,6 +591,22 @@ struct NotificationSettings: View {
                 Section("Account") {
                     if let profile = app.profile {
                         Label(profile.email, systemImage: "person.crop.circle").font(Booth.type(16)).boothRow()
+                        if let pending = profile.pendingConfirmation {
+                            TimelineView(.explicit([Date.distantPast, pending.dueAt, pending.deadline])) { timeline in
+                                switch pending.stage(at: timeline.date) {
+                                case .scheduled:
+                                    BoothMessage(text: "We’ll email your verification code on \(pending.dueAt.formatted(date: .abbreviated, time: .shortened)).")
+                                case .ready:
+                                    Button { accountAction = .confirm(deadline: pending.deadline) } label: {
+                                        Label("Verify Email", systemImage: "envelope.badge").frame(minHeight: 44)
+                                    }
+                                    .disabled(busy)
+                                case .expired:
+                                    BoothMessage(text: "Your verification window has ended. Sign in again to check your account.", warning: true)
+                                }
+                            }
+                            .boothRow()
+                        }
                         BoothMessage(text: AccountSheet.retentionNotice).boothRow()
                     }
                     Button("Sign Out") { Task { await signOut() } }
@@ -472,6 +626,9 @@ struct NotificationSettings: View {
             .boothList()
             .navigationTitle("Settings")
             .boothSheet()
+            .sheet(isPresented: $showExport) {
+                ExportSongsView(app: app, events: events)
+            }
             .sheet(item: $accountAction) { action in
                 AccountSheet(app: app, action: action, email: app.profile?.email ?? "")
             }

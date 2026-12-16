@@ -2,6 +2,19 @@ import XCTest
 @testable import NextHit
 
 final class NextHitTests: XCTestCase {
+    func testReorderAcrossStatesAndReconcileAfterRefresh() {
+        let ids = ["live", "draft", "closed"]
+        let moved = EventOrder.moved(ids, from: 2, to: 0)
+        XCTAssertEqual(moved, ["closed", "live", "draft"])
+        XCTAssertEqual(EventOrder.moved(moved, from: 0, to: 2), ids)
+        XCTAssertEqual(EventOrder.moved(ids, from: 0, to: 3), ids)
+        XCTAssertEqual(EventOrder.reconcile(ids, saved: moved), moved)
+        XCTAssertEqual(EventOrder.reconcile(["draft", "new", "closed"], saved: moved),
+                       ["new", "closed", "draft"])
+        XCTAssertEqual(EventOrder.reconcile(ids, saved: ["old", "draft", "draft"]), ["live", "closed", "draft"])
+        XCTAssertTrue(EventOrder.reconcile([], saved: ids).isEmpty)
+    }
+
     func testConfirmationWindowAndOldProfiles() throws {
         let start = Date(timeIntervalSince1970: 1_812_831_264)
         let deadline = start.addingTimeInterval(6 * 86_400)
@@ -21,7 +34,26 @@ final class NextHitTests: XCTestCase {
 
     private func song(_ id: String, first: Int, latest: Int, count: Int = 1) -> Song {
         Song(id: id, title: id, artist: "Artist", count: count, status: .pending,
-             firstSequence: first, lastSequence: latest, links: [])
+             firstSequence: first, lastSequence: latest)
+    }
+
+    func testOldAndNewRequestsCanShareAQueue() throws {
+        // Extra fields from older servers must never be required for a song to decode.
+        let data = Data(#"""
+        [
+          {"id":"a","title":null,"artist":null,"count":2,"status":"played","firstSequence":1,"lastSequence":4,"links":[{}]},
+          {"id":"b","title":"  ","artist":"The Band","count":1,"status":"next","firstSequence":2,"lastSequence":2},
+          {"id":"c","title":"All **Stars** (Live)","count":1,"status":"pending","firstSequence":3,"lastSequence":3}
+        ]
+        """#.utf8)
+        let songs = try JSONDecoder().decode([Song].self, from: data)
+        var queue = QueueContents()
+        queue.receive(songs)
+        XCTAssertEqual(queue.songs.map(\.displayTitle), ["Request #1", "Request #2", "All **Stars** (Live)"])
+        XCTAssertEqual(queue.songs.map(\.displaySubtitle), ["Song details unavailable", "The Band", nil])
+        XCTAssertEqual(queue.songs.first?.count, 2)
+        XCTAssertEqual(queue.songs.first?.status, .played)
+        XCTAssertEqual(queue.songs.map(\.requestLabel), ["2 requests", "1 request", "1 request"])
     }
 
     func testQueueAppliesUpdatesWithoutMovingExistingRows() {
@@ -74,6 +106,65 @@ import UIKit
 import PDFKit
 
 final class NextHitScreenTests: XCTestCase {
+    func testDismissalOnlyAppliesToCurrentDJAndVerificationWindow() throws {
+        let name = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        let start = Date(timeIntervalSince1970: 1_812_831_264)
+        var first = DJProfile(email: "dj@example.test", alerts: .off, verificationDueAt: start,
+                              verificationDeadline: start.addingTimeInterval(6 * 86_400))
+        let other = DJProfile(email: "other@example.test", alerts: .off, verificationDueAt: start,
+                              verificationDeadline: first.verificationDeadline)
+        XCTAssertNotNil(first.visibleConfirmation(in: store))
+        store.set(first.verificationDeadline, forKey: first.reminderKey)
+        XCTAssertNil(first.visibleConfirmation(in: store))
+        XCTAssertNotNil(first.pendingConfirmation, "Verify Email must stay available in Settings")
+        XCTAssertNotNil(other.visibleConfirmation(in: store))
+        XCTAssertNotEqual(EventOrder.storageKey(first), EventOrder.storageKey(other))
+        first.verificationDeadline = start.addingTimeInterval(16 * 86_400)
+        XCTAssertNotNil(first.visibleConfirmation(in: store))
+        first.verificationDueAt = nil
+        first.verificationDeadline = nil
+        XCTAssertNil(first.visibleConfirmation(in: store))
+    }
+
+    @MainActor
+    func testSongPDFIncludesEachEventAndAllPagesWithoutLinks() throws {
+        let date = Date()
+        let url = try XCTUnwrap(URL(string: "https://example.test/r/private"))
+        func queue(_ name: String, size: Int) -> QueueSnapshot {
+            let event = EventSummary(id: name, name: name, duration: 6, state: .open,
+                                     closesAt: date.addingTimeInterval(3600), guestURL: url, alerts: nil,
+                                     requestCount: size * 2)
+            let songs = (1...size).map { number in
+                Song(id: "\(number)", title: "Track \(number)", artist: "Björk & Friends",
+                     count: 2, status: .played, firstSequence: number, lastSequence: size + number)
+            }
+            return QueueSnapshot(event: event, songs: songs, updatedAt: date)
+        }
+        let first = queue("Main Stage", size: 48)
+        let last = queue("Garden Set", size: 2)
+        let full = try XCTUnwrap(PDFDocument(data: SongRequestPDF.render(queues: [first, last], includeStatus: true)))
+        XCTAssertGreaterThan(full.pageCount, 2)
+        let text = try XCTUnwrap(full.string)
+        for expected in ["Main Stage", "Garden Set", "96 requests", "Played", "Track 48", "Continued"] {
+            XCTAssertTrue(text.contains(expected), "Missing \(expected) from the PDF")
+        }
+        XCTAssertFalse(text.contains("example.test"))
+        for index in 0..<full.pageCount {
+            let page = try XCTUnwrap(full.page(at: index))
+            XCTAssertTrue(page.annotations.isEmpty)
+            XCTAssertTrue(page.string?.contains("Song requests") == true)
+        }
+        let single = try XCTUnwrap(PDFDocument(data: SongRequestPDF.render(queues: [last], includeStatus: false)))
+        XCTAssertEqual(single.pageCount, 1)
+        let shortText = try XCTUnwrap(single.string)
+        XCTAssertTrue(shortText.contains("Garden Set"))
+        XCTAssertFalse(shortText.contains("Main Stage"))
+        XCTAssertFalse(shortText.contains("Status"))
+        XCTAssertFalse(shortText.contains("Played"))
+    }
+
     @MainActor
     func testPressFeedbackRespectsReduceMotionAndDisabledControls() throws {
         // Render the same record in each state, without relying on animation timing.
@@ -100,7 +191,7 @@ final class NextHitScreenTests: XCTestCase {
     // Render the presentation views directly. No device credentials, API calls or live QR links.
     @MainActor
     func testSmallPhoneLayouts() async throws {
-        let updated = Date(timeIntervalSince1970: 1_812_831_264)
+        let updated = Date()
         let url = try XCTUnwrap(URL(string: "https://example.test/r/0123456789abcdef0123456789abcdef"))
         let live = EventSummary(id: "1", name: "Harper & Miles", duration: 6, state: .open,
                                 closesAt: updated.addingTimeInterval(13_500), guestURL: url, alerts: nil, requestCount: 9)
@@ -110,13 +201,13 @@ final class NextHitScreenTests: XCTestCase {
                                   closesAt: updated.addingTimeInterval(3_600), guestURL: url, alerts: nil, requestCount: 38)
         let songs = [
             Song(id: "a", title: "September", artist: "Earth, Wind & Fire", count: 5, status: .next,
-                 firstSequence: 1, lastSequence: 6, links: []),
+                 firstSequence: 1, lastSequence: 6),
             Song(id: "b", title: "Levitating", artist: "Dua Lipa", count: 2, status: .pending,
-                 firstSequence: 2, lastSequence: 9, links: []),
+                 firstSequence: 2, lastSequence: 9),
             Song(id: "c", title: "I Wanna Dance with Somebody", artist: "Whitney Houston", count: 1,
-                 status: .played, firstSequence: 7, lastSequence: 7, links: []),
+                 status: .played, firstSequence: 7, lastSequence: 7),
             Song(id: "d", title: "Get Lucky", artist: "Daft Punk", count: 1, status: .skipped,
-                 firstSequence: 8, lastSequence: 8, links: [])
+                 firstSequence: 8, lastSequence: 8)
         ]
         var contents = QueueContents()
         contents.receive([songs[0]])
@@ -133,7 +224,19 @@ final class NextHitScreenTests: XCTestCase {
         printPreview.lifetime = .keepAlways
         add(printPreview)
 
+        let sample = QueueSnapshot(event: live, songs: songs, updatedAt: updated)
+        let pdf = SongRequestPDF.render(queues: [sample], includeStatus: true, generatedAt: updated)
+        let requestPage = try XCTUnwrap(PDFDocument(data: pdf)?.page(at: 0))
+        let image = requestPage.thumbnail(of: CGSize(width: 1224, height: 1584), for: .mediaBox)
+        let requestPreview = XCTAttachment(data: try XCTUnwrap(image.pngData()), uniformTypeIdentifier: "public.png")
+        requestPreview.name = "NextHit-song-report.png"
+        requestPreview.lifetime = .keepAlways
+        add(requestPreview)
+
         let app = AppState()
+        try await capture("settings", NotificationSettings(app: app, events: [live, closed]))
+        try await capture("export-songs", ExportSongsView(app: app, events: [live, draft, closed]))
+        try await capture("export-empty", ExportSongsView(app: app, events: [draft]))
         try await capture("song", SongActions(song: songs[0], onStatus: { _ in }))
         try await capture("empty", NavigationStack { EventListContent(events: [], onCreate: {}) })
         try await capture("sign-in", SignInScreen(app: app))
@@ -143,7 +246,7 @@ final class NextHitScreenTests: XCTestCase {
         try await capture("reset-password", AccountSheet(app: app, action: .reset, email: address))
         try await capture("delete-account", AccountSheet(app: app, action: .delete, email: address))
         try await capture("pending", NavigationStack {
-            EventListContent(events: [], onCreate: {}, pendingConfirmation: pending)
+            EventListContent(events: [], onCreate: {}, pendingConfirmation: pending, onHideConfirmation: {})
         })
         try await capture("events", NavigationStack {
             EventListContent(events: [live, draft, closed], onCreate: {})

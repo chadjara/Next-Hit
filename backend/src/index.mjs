@@ -25,7 +25,7 @@ const noData = () => json({ ok: true });
 async function guestPage(env, request, path) {
   if (!["GET", "HEAD"].includes(request.method)) throw wrongMethod("GET, HEAD");
   const page = path === "/" || /^\/r\/[^/]+\/?$/.test(path);
-  if (!page && !["/guest.css", "/guest.js", "/mark.png"].includes(path)) throw notFound();
+  if (!page && !["/guest.css", "/guest.js", "/song-text.js", "/mark.png"].includes(path)) throw notFound();
   const assetURL = new URL(request.url);
   if (page) assetURL.pathname = "/guest.html";
   assetURL.search = "";
