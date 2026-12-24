@@ -67,6 +67,27 @@ before(async () => {
 });
 after(async () => { await mf?.dispose(); });
 
+test("redirects plain HTTP to HTTPS on the public host only", async () => {
+  const live = {
+    ...env,
+    PUBLIC_ORIGIN: "https://next-hit.test",
+    ASSETS: { fetch: async () => new Response("page") }
+  };
+  const visit = (url, init, bindings = live) => worker.fetch(new Request(url, init), bindings, ctx);
+
+  for (const path of ["/", "/r/some-code?from=qr", "//evil.example/x", "/api/dj/me"]) {
+    const response = await visit(`http://next-hit.test${path}`);
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get("location"), `https://next-hit.test${path}`);
+    assert.equal(new URL(response.headers.get("location")).host, "next-hit.test");
+  }
+  const post = await visit("http://next-hit.test/api/dj/sign-in", { method: "POST", body: "{}" });
+  assert.equal(post.status, 308);
+
+  assert.equal((await visit("https://next-hit.test/")).status, 200);
+  assert.equal((await visit("http://localhost:3000/", {}, { ...live, PUBLIC_ORIGIN: undefined })).status, 200);
+});
+
 test("accepts a short DJ test code and revokes old sessions on key rotation", async () => {
   const email = "passphrase@example.com";
   const id = crypto.randomUUID();

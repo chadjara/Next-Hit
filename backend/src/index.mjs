@@ -18,6 +18,14 @@ function json(value, status = 200, headers = {}) {
   });
 }
 
+// PUBLIC_ORIGIN is only set on deployed Workers, so local development keeps working over HTTP.
+// 308 keeps the method and body, unlike 301.
+function httpsRedirect(url, env) {
+  if (url.protocol !== "http:" || env.PUBLIC_ORIGIN !== `https://${url.host}`) return null;
+  const headers = { ...security, Location: env.PUBLIC_ORIGIN + url.pathname + url.search, "Cache-Control": "no-store" };
+  return new Response(null, { status: 308, headers });
+}
+
 const notFound = () => new APIError(404, "not_found", "This page is unavailable.");
 const wrongMethod = allow => new APIError(405, "method_not_allowed", "This action is unavailable.", { Allow: allow });
 const noData = () => json({ ok: true });
@@ -103,7 +111,10 @@ export function makeWorker(clock = Date.now) {
   return {
     async fetch(request, env, ctx) {
       try {
-        const path = new URL(request.url).pathname;
+        const url = new URL(request.url);
+        const redirect = httpsRedirect(url, env);
+        if (redirect) return redirect;
+        const path = url.pathname;
         if (!path.startsWith("/api/")) return await guestPage(env, request, path);
         const store = new Store(env, clock, request);
         if (path.startsWith("/api/guest/")) return await guestAPI(store, request, env, ctx, path.slice(11));
