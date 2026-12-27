@@ -1,5 +1,6 @@
 import { credential } from "./accounts.mjs";
 import { accountDeadline, accountIdleMs } from "./deadlines.mjs";
+import { attempt, networkAttempt, networks } from "./limits.mjs";
 import { containsLink } from "../public/song-text.js";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
@@ -48,17 +49,22 @@ function songText({ title, artist }) {
   return { title: containsLink(title) ? null : title, artist: containsLink(artist) ? null : artist };
 }
 
+// Skipping a song gives its places back. The event still stops at twice the cap in total.
+const keptRequests = `(SELECT COALESCE(SUM(s.count), 0) FROM songs s
+      WHERE s.event_id = e.id AND s.status <> 'skipped')`;
+
 const writeRequest = `
   INSERT INTO requests
-    (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, match_key)
+    (id, event_id, song_id, submission_id, seq, created_at, ip_hash, title, artist, match_key, site_hash)
   SELECT ?1, e.id, COALESCE(
     (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(s.id) END FROM songs s
       WHERE s.event_id = e.id AND s.match_key = ?2),
     ?1
-  ), ?3, e.request_count + 1, ?4, ?5, ?6, ?7, ?2
+  ), ?3, e.request_count + 1, ?4, ?5, ?6, ?7, ?2, ?12
   FROM events e JOIN djs d ON d.id = e.dj_id
   WHERE e.guest_token = ?8 AND e.expires_at > ?4 AND e.closed_at IS NULL AND ${accountDeadline} > ?4
-    AND e.request_count < ?9
+    AND e.request_count < ?9 * 2 AND ${keptRequests} < ?9
+    AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.site_hash = ?12) < ?13
     AND (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.ip_hash = ?5 AND r.created_at > ?10) < ?11
     AND (SELECT COUNT(*) FROM requests r WHERE r.ip_hash = ?5 AND r.created_at > ?10) < 30
   ON CONFLICT (event_id, submission_id) DO NOTHING
@@ -83,7 +89,9 @@ export class Store {
     this.request = request;
     this.origin = env.PUBLIC_ORIGIN || new URL(request.url).origin;
     this.cap = boundedInt(env.EVENT_REQUEST_CAP, 150, 250);
-    this.rate = boundedInt(env.GUEST_RATE_PER_MINUTE, 8, 30);
+    this.rate = boundedInt(env.GUEST_RATE_PER_MINUTE, 20, 30);
+    // The rest of the event stays open to guests on other networks.
+    this.networkShare = Math.ceil(this.cap * 2 / 3);
   }
 
   get now() { return this.clock(); }
@@ -92,9 +100,10 @@ export class Store {
     return this.db.prepare(sql).bind(...values);
   }
 
-  async ip(domain) {
-    const address = this.request.headers.get("cf-connecting-ip") ?? "local";
-    return accessHash(this.env.AUTH_PEPPER, domain, address);
+  async network(domain) {
+    const { near, site } = networks(this.request.headers.get("cf-connecting-ip") ?? "local");
+    const hash = await accessHash(this.env.AUTH_PEPPER, domain, near);
+    return { near: hash, site: near === site ? hash : await accessHash(this.env.AUTH_PEPPER, domain, site) };
   }
 
   async signIn(fields) {
@@ -103,13 +112,12 @@ export class Store {
     if (!email || !djEmail.test(email) || !key) {
       throw new APIError(401, "bad_credentials", "Check your email and password.");
     }
-    const ip = await this.ip("login");
-    const attempts = await this.query(`
-      INSERT INTO login_limits VALUES (?, ?, 1)
-      ON CONFLICT(ip_hash,bucket) DO UPDATE SET attempts = attempts + 1 WHERE attempts < 12
-      RETURNING attempts
-    `, ip, Math.floor(this.now / (10 * minute))).first();
-    if (!attempts) throw rate("Too many sign-in attempts. Try again shortly.", 600);
+    if (!await networkAttempt(this, "login", 12)) throw rate("Too many sign-in attempts. Try again shortly.", 600);
+    // Counted for unknown addresses too, so the answer doesn't show which accounts exist.
+    // Forgot Password still works, so a stranger's guesses can't shut the owner out.
+    if (!await attempt(this, await accessHash(this.env.AUTH_PEPPER, "login-account", email), 30)) {
+      throw rate("Too many sign-in attempts for this account. Use Forgot Password, or try again in 10 minutes.", 600);
+    }
     const dj = await this.query("SELECT * FROM djs WHERE email=?", email).first();
     const hash = await credential(this.env, key, dj?.access_hash ?? "v1:unknown:");
     if (!dj || dj.apple_id || hash !== dj.access_hash) throw new APIError(401, "bad_credentials", "Check your email and password.");
@@ -282,19 +290,25 @@ export class Store {
 
   async submit(code, body) {
     const fields = guestFields(body);
-    const ip = await this.ip("guest");
+    const { near, site } = await this.network("guest");
     const now = this.now;
     const result = await this.query(writeRequest,
-      crypto.randomUUID(), fields.matchKey, fields.submissionId, now, ip, fields.title,
-      fields.artist, code, this.cap, now - minute, this.rate
+      crypto.randomUUID(), fields.matchKey, fields.submissionId, now, near, fields.title,
+      fields.artist, code, this.cap, now - minute, this.rate, site, this.networkShare
     ).first();
     if (result) return { saved: true, eventID: result.event_id, title: fields.title, artist: fields.artist };
     const event = await this.guestEvent(code, fields.submissionId);
     const state = eventState(event, this.now);
     if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
     if (event.replay) return { saved: true, eventID: null, ...songText(event) };
-    if (event.request_count >= this.cap) {
+    const used = await this.query(`SELECT ${keptRequests} AS kept,
+      (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.site_hash = ?) AS network
+      FROM events e WHERE e.guest_token = ?`, site, code).first();
+    if (event.request_count >= this.cap * 2 || used?.kept >= this.cap) {
       throw new APIError(503, "capacity", "This event’s request limit has been reached. Please try again later.", { "Retry-After": "60" });
+    }
+    if (used?.network >= this.networkShare) {
+      throw rate("This Wi-Fi or connection has sent its share of requests for this event. Try again using mobile data.", 600);
     }
     throw rate("Too many requests in a short time. Try again in a minute.", 60);
   }

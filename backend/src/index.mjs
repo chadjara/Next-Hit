@@ -6,6 +6,8 @@ import { APIError, guestToken, input, invalid, songStatuses, uuid } from "./vali
 const security = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "Referrer-Policy": "no-referrer",
+  // Browsers ignore this over plain HTTP, so local development is unaffected.
+  "Strict-Transport-Security": "max-age=2592000",
   "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()"

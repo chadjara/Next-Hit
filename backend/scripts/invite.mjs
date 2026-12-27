@@ -20,8 +20,9 @@ if (!pepper || pepper.length < 32) throw new Error("Set the same AUTH_PEPPER use
 
 const providedKey = process.env.NEXT_HIT_DJ_ACCESS_KEY;
 const suppliedKey = djAccessKey(providedKey);
-if (providedKey !== undefined && !suppliedKey) {
-  throw new Error("NEXT_HIT_DJ_ACCESS_KEY must be between 5 and 128 characters.");
+// Shorter keys issued earlier still sign in. New ones follow the password rule.
+if (providedKey !== undefined && (!suppliedKey || suppliedKey.length < 12)) {
+  throw new Error("NEXT_HIT_DJ_ACCESS_KEY must be between 12 and 128 characters.");
 }
 const key = suppliedKey ?? randomToken();
 const hash = await accessHash(pepper, "pilot", key);

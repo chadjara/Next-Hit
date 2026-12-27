@@ -1,6 +1,7 @@
 import { APIError, invalid } from "./validation.mjs";
 import { accessHash, base64url, randomToken } from "./crypto.mjs";
 import { accountDeadline } from "./deadlines.mjs";
+import { attempt, networkAttempt } from "./limits.mjs";
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 
 const minute = 60000;
@@ -10,10 +11,11 @@ const denied = () => invalid("Check the code or request a new one.");
 const limited = () => new APIError(429, "limit", "Too many attempts. Try again in a few minutes.");
 
 async function limit(store, key, max) {
-  const row = await store.query(`INSERT INTO login_limits VALUES (?, ?, 1)
-    ON CONFLICT(ip_hash,bucket) DO UPDATE SET attempts=attempts+1 WHERE attempts < ?
-    RETURNING attempts`, key, Math.floor(store.now / (10 * minute)), max).first();
-  if (!row) throw limited();
+  if (!await attempt(store, key, max)) throw limited();
+}
+
+async function limitNetwork(store, domain, max) {
+  if (!await networkAttempt(store, domain, max)) throw limited();
 }
 
 // Workers Web Crypto caps PBKDF2 at 100,000 iterations. Pepper independently of the salt.
@@ -47,7 +49,7 @@ function checkPassword(password) {
 export async function registerAccount(store, fields) {
   const email = emailAddress(fields.email);
   checkPassword(fields.password);
-  await limit(store, await store.ip("signup"), 6);
+  await limitNetwork(store, "signup", 6);
   await limit(store, "signup-global", 120);
   const now = store.now;
   const hash = await passwordHash(store.env, fields.password);
@@ -71,7 +73,7 @@ async function confirmationCode(env, generation) {
 export async function confirmAccount(store, dj, fields) {
   if (!dj.verification_deadline || !dj.verification_generation ||
       store.now < dj.verification_due_at || typeof fields.code !== "string" || !/^\d{8}$/.test(fields.code)) throw denied();
-  await limit(store, await store.ip("confirmation"), 15);
+  await limitNetwork(store, "confirmation", 15);
   const attempt = await store.query(`UPDATE djs SET verification_attempts=verification_attempts+1
     WHERE id=? AND verification_generation=? AND verification_deadline>? AND verification_attempts<5
     RETURNING verification_generation`, dj.id, dj.verification_generation, store.now).first();
@@ -89,7 +91,7 @@ export async function resendConfirmation(store, dj) {
   if (!store.env.RESEND_API_KEY || !store.env.ACCOUNT_FROM) throw unavailable();
   if (!dj.verification_deadline || store.now < dj.verification_due_at)
     throw invalid("You can resend after the first verification email is due.");
-  await limit(store, await store.ip("confirmation-resend"), 8);
+  await limitNetwork(store, "confirmation-resend", 8);
   await limit(store, "confirmation-resend:" + dj.id, 3);
   if (dj.verification_requested_at != null && dj.verification_requested_at > store.now - minute) throw limited();
   // Keep the first automatic send (including retries) intact until delivered.
@@ -142,7 +144,7 @@ export async function emailAccount(store, fields, send) {
   const proof = code => accessHash(env.AUTH_PEPPER, purpose, address + ":" + code);
   if (send) {
     if (!env.RESEND_API_KEY || !env.ACCOUNT_FROM) throw unavailable();
-    await limit(store, await store.ip("send"), 8);
+    await limitNetwork(store, "send", 8);
     await limit(store, address, 3);
     const existing = await store.query(`SELECT id FROM djs WHERE email=? AND apple_id IS NULL
       AND ${accountDeadline}>?`, email, now).first();
@@ -173,7 +175,7 @@ export async function emailAccount(store, fields, send) {
 
   checkPassword(password);
   if (typeof fields.code !== "string" || !/^\d{8}$/.test(fields.code)) throw denied();
-  await limit(store, await store.ip("verify"), 15);
+  await limitNetwork(store, "verify", 15);
   const record = await store.query(`UPDATE account_codes SET attempts=attempts+1 WHERE address_hash=? AND
     expires_at>? AND attempts<5 RETURNING proof,dj_id`, address, now).first();
   if (!record || record.proof !== await proof(fields.code)) throw denied();
@@ -195,7 +197,7 @@ export async function appleAccount(store, fields, deleting) {
   const { APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY } = store.env;
   if (!APPLE_PRIVATE_KEY || !APPLE_TEAM_ID || !APPLE_KEY_ID) throw unavailable();
   if (typeof fields.code !== "string" || !fields.code) throw invalid("Sign in with Apple again.");
-  await limit(store, await store.ip("apple"), 12);
+  await limitNetwork(store, "apple", 12);
   const secret = await new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: APPLE_KEY_ID })
     .setIssuer(APPLE_TEAM_ID).setSubject(client).setAudience(issuer).setIssuedAt().setExpirationTime("5m")
     .sign(await importPKCS8(APPLE_PRIVATE_KEY.replaceAll("\\n", "\n"), "ES256"));
@@ -230,7 +232,7 @@ export async function appleAccount(store, fields, deleting) {
 export async function removeAccount(store, dj, fields) {
   if (dj.apple_id) await appleAccount(store, fields, dj);
   else {
-    await limit(store, await store.ip("delete"), 5);
+    await limitNetwork(store, "delete", 5);
     if (typeof fields.password !== "string" ||
         await credential(store.env, fields.password, dj.access_hash) !== dj.access_hash)
       throw invalid("Check your password.");

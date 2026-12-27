@@ -5,6 +5,7 @@ import { before, after, test } from "node:test";
 import { Miniflare } from "miniflare";
 import { unstable_splitSqlQuery } from "wrangler";
 import { makeWorker } from "../src/index.mjs";
+import { networks } from "../src/limits.mjs";
 import { accessHash, randomToken } from "../src/crypto.mjs";
 import { alertPayload, flushAlert, queueAlert } from "../src/push.mjs";
 
@@ -84,7 +85,9 @@ test("redirects plain HTTP to HTTPS on the public host only", async () => {
   const post = await visit("http://next-hit.test/api/dj/sign-in", { method: "POST", body: "{}" });
   assert.equal(post.status, 308);
 
-  assert.equal((await visit("https://next-hit.test/")).status, 200);
+  const page = await visit("https://next-hit.test/");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("Strict-Transport-Security"), /^max-age=\d{7,}$/);
   assert.equal((await visit("http://localhost:3000/", {}, { ...live, PUBLIC_ORIGIN: undefined })).status, 200);
 });
 
@@ -216,6 +219,105 @@ test("text requests group clear repeats and keep versions and title-only request
     assert.equal((await dj(eventAction(open, "queue"), "GET")).body.songs[0].status, status);
   }
   assert.equal((await dj(eventAction(second, `songs/${song.id}`), "PATCH", { status: "played" }, b)).status, 404);
+});
+
+// These tests move the shared clock and add accounts. Put both back for the tests that follow.
+function restoreAfter(t) {
+  const started = now;
+  t.after(async () => {
+    now = started;
+    await db.batch([
+      db.prepare("DELETE FROM djs WHERE email LIKE 'bulk%' OR email IN ('limits@example.com','honest@example.com')"),
+      db.prepare("DELETE FROM login_limits")
+    ]);
+  });
+}
+
+test("groups addresses by the network they belong to", () => {
+  const cases = [
+    ["203.0.113.7", "203.0.113.7", "203.0.113.7"],
+    ["::ffff:203.0.113.7", "203.0.113.7", "203.0.113.7"],
+    ["2001:db8:1:2::1", "2001:db8:1:2::/64", "2001:db8:1::/48"],
+    ["2001:0DB8:0001:0002:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64", "2001:db8:1::/48"],
+    ["2001:db8::1", "2001:db8:0:0::/64", "2001:db8:0::/48"],
+    ["::1", "0:0:0:0::/64", "0:0:0::/48"],
+    ["local", "local", "local"]
+  ];
+  for (const [address, near, site] of cases) assert.deepEqual(networks(address), { near, site }, address);
+});
+
+test("limits sign-in by network and by account, and keeps account recovery open", async t => {
+  restoreAfter(t);
+  const email = "limits@example.com";
+  const password = "A private password!";
+  assert.equal((await call("/api/dj/account/register", { method: "POST", body: { email, password }, ip: "192.0.2.1" })).status, 201);
+  const signIn = (accessKey, ip, address = email) =>
+    call("/api/dj/sign-in", { method: "POST", body: { email: address, accessKey }, ip });
+  const count = (responses, status) => responses.filter(response => response.status === status).length;
+
+  const sameLine = [];
+  for (let i = 1; i <= 20; i++) sameLine.push(await signIn("wrong guess", `2001:db8:a:1::${i.toString(16)}`));
+  assert.deepEqual([count(sameLine, 401), count(sameLine, 429)], [12, 8]);
+
+  // Eighteen guesses are left for the account, however many places they come from.
+  const elsewhere = [];
+  for (let i = 1; i <= 25; i++) elsewhere.push(await signIn("wrong guess", `198.51.100.${i}`));
+  assert.deepEqual([count(elsewhere, 401), count(elsewhere, 429)], [18, 7]);
+  assert.equal(elsewhere.at(-1).headers.get("Retry-After"), "600");
+  assert.equal((await signIn(password, "198.51.100.77")).status, 429);
+  assert.equal((await signIn("wrong guess", "198.51.100.78", "someone-else@example.com")).status, 401);
+
+  let code;
+  Object.assign(env, { RESEND_API_KEY: "mock", ACCOUNT_FROM: "accounts@example.com" });
+  t.after(() => { delete env.RESEND_API_KEY; delete env.ACCOUNT_FROM; });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    code = JSON.parse(init.body).text.match(/\d{8}/)?.[0];
+    return Response.json({});
+  });
+  const recover = (route, body) => call(`/api/dj/account/${route}`, { method: "POST", body: { purpose: "reset", email, ...body }, ip: "198.51.100.90" });
+  assert.equal((await recover("code")).status, 200);
+  assert.equal((await recover("verify", { code, password: password + " new" })).status, 200);
+  now += 10 * 60_000;
+  assert.equal((await signIn(password + " new", "198.51.100.77")).status, 200);
+});
+
+test("one connection cannot use up new sign-ups for everyone", async t => {
+  restoreAfter(t);
+  now += 10 * 60_000;
+  const register = (name, ip) => call("/api/dj/account/register", {
+    method: "POST", body: { email: `${name}@example.com`, password: "A private password!" }, ip
+  });
+  const statuses = [];
+  // Different /64s inside one /48.
+  for (let i = 0; i < 40; i++) statuses.push((await register(`bulk${i}`, `2001:db8:b:${i.toString(16)}::1`)).status);
+  assert.equal(statuses.filter(status => status === 201).length, 18);
+  assert.equal((await register("honest", "192.0.2.77")).status, 201);
+});
+
+test("one connection cannot fill an event, and skipping a song makes room", async () => {
+  const created = (await dj("events", "POST", { name: "Fair share" })).body;
+  await dj(eventAction(created, "open"), "POST");
+  const code = codeFor(created);
+  const accepted = [];
+  let refused;
+  for (let i = 0; i < 40; i++) {
+    const response = await guest(code, { title: `Flood ${i}` }, `2001:db8:c:${i.toString(16)}::1`);
+    if (response.status === 201) accepted.push(response); else refused = response;
+  }
+  assert.equal(accepted.length, 12);
+  assert.equal(refused.status, 429);
+  assert.match(refused.body.message, /mobile data/);
+  for (let i = 0; i < 6; i++) assert.equal((await guest(code, { title: `Guest ${i}` }, `203.0.113.${200 + i}`)).status, 201);
+  assert.equal((await guest(code, { title: "Full" }, "203.0.113.210")).body.code, "capacity");
+
+  const flood = (await dj(eventAction(created, "queue"), "GET")).body.songs.filter(song => song.title.startsWith("Flood"));
+  for (const song of flood) assert.equal((await dj(eventAction(created, `songs/${song.id}`), "PATCH", { status: "skipped" })).status, 200);
+  assert.equal((await guest(code, { title: "Room again" }, "203.0.113.210")).status, 201);
+  assert.equal((await guest(code, { title: "Flood again" }, "2001:db8:c:ff::1")).status, 429);
+
+  // Skipping can't be used to grow an event without end.
+  await db.prepare("UPDATE events SET request_count = 36 WHERE id = ?").bind(created.id).run();
+  assert.equal((await guest(code, { title: "Past the limit" }, "203.0.113.211")).body.code, "capacity");
 });
 
 test("rate limits atomically, enforces capacity, and retains early-closed queues", async () => {
