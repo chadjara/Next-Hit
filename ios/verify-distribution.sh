@@ -118,7 +118,7 @@ apps=("$work_dir/unpacked/Payload/"*.app)
 [[ ${#apps[@]} -eq 1 ]] || { echo "Expected exactly one exported app"; exit 1; }
 app="${apps[0]}"
 codesign --verify --deep --strict --verbose=2 "$app"
-codesign --verify --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$team_id\"" "$app"
+codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team_id\"" "$app"
 codesign -d --verbose=4 "$app" 2>"$work_dir/signature.txt"
 grep -q '^Authority=Apple Distribution:' "$work_dir/signature.txt"
 codesign -d --entitlements :- "$app" > "$work_dir/signed-entitlements.plist" 2>/dev/null

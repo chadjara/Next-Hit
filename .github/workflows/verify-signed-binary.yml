@@ -6,8 +6,8 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository == 'chadjara/Next-Hit' && github.ref == 'refs/heads/security/verify-signed-next-hit'
-    runs-on: macos-26
+    if: github.event.repository.private == false && github.repository == 'chadjara/Next-Hit' && github.ref == 'refs/heads/security/verify-signed-next-hit'
+    runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
