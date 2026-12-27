@@ -79,3 +79,25 @@ Select **verify_accounts** to check the service after deployment, or **verificat
 - The iPhone simulator workflow builds and runs XCTest on macOS. Its **NextHit-screens** artifact captures sample screens with synthetic data at standard and larger text sizes. A signed iPhone is needed to verify notification permission, real APNs delivery from Cloudflare, foreground suppression, and tap routing end to end.
 
 Simulator tests also check account-specific reminder dismissal, PDF pagination, status visibility and the absence of link annotations.
+
+### Fair-use limits
+
+Next Hit's DJ API uses location-based admission limits before database work and
+per-account limits after authentication. These limits allow normal queue refresh
+and can return a temporary 429 during bursts. They are approximate, not a
+guarantee against distributed abuse or a guarantee of provider charges.
+
+Unverified DJs can create and open requests immediately, with up to three
+retained events. Verified DJs can keep up to 50 unexpired events, including
+drafts. A draft QR remains valid for up to 365 days from creation (the event's
+selected duration starts only when opened). The usual event expiry and account
+retention rules still apply. These limits do not change already-open event
+deadlines or guest access to valid QR links.
+
+New account attempts and mail delivery attempts have conservative shared UTC-day
+budgets. Verification emails wait for the next available day when capacity is
+reached; recovery has its own allowance. Delivery attempts, including ambiguous
+provider failures, consume budget. These are Next Hit-specific controls, not an
+account-wide guarantee of zero cost. Confirm that the rate-limit namespaces are
+unique within the account and that the existing provider plans/limits remain
+suitable before deployment. The code does not create paid services; verify the existing account supports the bindings before deploying.

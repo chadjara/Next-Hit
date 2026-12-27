@@ -15,7 +15,8 @@ const secret = "worker-test-pepper-used-only-by-tests";
 let now = base;
 let mf, db, a, b, aID, bID, open, second, mainCode;
 const worker = makeWorker(() => now);
-const env = { AUTH_PEPPER: secret, GUEST_RATE_PER_MINUTE: "8", EVENT_REQUEST_CAP: "18" };
+const allow = { limit: async () => ({ success: true }) };
+const env = { DJ_RATE_LIMIT: allow, DJ_GLOBAL_LIMIT: allow, AUTH_PEPPER: secret, GUEST_RATE_PER_MINUTE: "8", EVENT_REQUEST_CAP: "18" };
 const ctx = { waitUntil: promise => { void promise; } };
 
 async function call(path, { method = "GET", body, token, ip = "203.0.113.10" } = {}) {
@@ -228,7 +229,8 @@ function restoreAfter(t) {
     now = started;
     await db.batch([
       db.prepare("DELETE FROM djs WHERE email LIKE 'bulk%' OR email IN ('limits@example.com','honest@example.com')"),
-      db.prepare("DELETE FROM login_limits")
+      db.prepare("DELETE FROM login_limits"),
+      db.prepare("DELETE FROM daily_limits")
     ]);
   });
 }
@@ -696,4 +698,155 @@ test("a reset code cannot be reused after deletion and re-registration", async t
   assert.equal(next.status, 201);
   assert.equal((await dj("account/verify", "POST", { ...details, password, code }, null)).status, 400);
   assert.equal((await dj("me", "GET", null, next.body.token)).status, 200);
+});
+
+test("authenticated polling refreshes activity no more than once per hour and respects admission budgets", async t => {
+  now += 24 * hr;
+  const email = "polling@example.invalid", password = "Synthetic polling password";
+  const signed = await dj("account/register", "POST", { email, password }, null);
+  assert.equal(signed.status, 201);
+  const token = signed.body.token;
+  const { id } = await db.prepare("SELECT id FROM djs WHERE email=?").bind(email).first();
+  await db.batch([
+    db.prepare("CREATE TABLE test_activity_writes (id TEXT NOT NULL)"),
+    db.prepare(`CREATE TRIGGER test_record_activity_update AFTER UPDATE OF last_active_at ON djs
+      BEGIN INSERT INTO test_activity_writes VALUES (NEW.id); END`)
+  ]);
+  t.after(async () => {
+    env.DJ_RATE_LIMIT = allow;
+    env.DJ_GLOBAL_LIMIT = allow;
+    await db.batch([db.prepare("DROP TRIGGER test_record_activity_update"), db.prepare("DROP TABLE test_activity_writes")]);
+  });
+  const count = async () => (await db.prepare("SELECT count(*) AS n FROM test_activity_writes WHERE id=?").bind(id).first()).n;
+  const evt = await dj("events", "POST", { name: "Poll safely" }, token);
+  assert.equal(evt.status, 201);
+  now += hr / 2;
+  for (let i=0;i<5;i++) assert.equal((await dj(eventAction(evt.body, "queue"), "GET", null, token)).status, 200);
+  assert.equal(await count(), 0);
+  now += hr;
+  const reads = await Promise.all(Array.from({length:10}, () => dj("events", "GET", null, token)));
+  assert.ok(reads.every(r => r.status === 200));
+  assert.equal(await count(), 1);
+
+  // A denied rate-limit binding must stop before any auth activity write.
+  now += 2 * hr;
+  env.DJ_GLOBAL_LIMIT = {limit: async () => ({success:false})};
+  assert.equal((await dj("events", "GET", null, token)).status, 429);
+  env.DJ_GLOBAL_LIMIT = allow;
+  env.DJ_RATE_LIMIT = {limit: async ({key}) => ({success:!key.includes(":dj:")})};
+  assert.equal((await dj(eventAction(evt.body, "queue"), "GET", null, token)).status, 429);
+  assert.equal(await count(), 1);
+  env.DJ_RATE_LIMIT = allow;
+  assert.equal((await dj(eventAction(evt.body, "queue"), "GET", null, token)).status, 200);
+  assert.equal(await count(), 2);
+  // The guest QR is independent of authenticated DJ throttles.
+  env.DJ_GLOBAL_LIMIT = {limit: async () => ({success:false})};
+  assert.equal((await guest(codeFor(evt.body))).body.state, "draft");
+});
+
+test("pending and verified event limits are atomic and old preprinted QR links age out", async () => {
+  now += 24 * hr;
+  const email = "draft-cap@example.invalid", password = "Synthetic draft password";
+  const reg = await dj("account/register", "POST", {email,password}, null);
+  assert.equal(reg.status, 201);
+  const token = reg.body.token;
+  const results = await Promise.all(Array.from({length:8},(_,i) => dj("events", "POST", {name:`Draft ${i}`},token)));
+  assert.equal(results.filter(r=>r.status===201).length,3);
+  assert.equal(results.filter(r=>r.status===429).length,5);
+  const event=results.find(r=>r.status===201).body;
+  const qr=codeFor(event);
+  assert.equal((await guest(qr)).body.state,"draft");
+  assert.equal((await dj(eventAction(event,"open"),"POST",null,token)).status,200);
+  assert.equal((await guest(qr,{title:"Legitimate request"},"192.0.2.35")).status,201);
+  assert.equal((await dj("events","POST",{name:"Over pending cap"},token)).status,429);
+  // Simulate verified status, then pre-existing long-lived drafts. The ordinary
+  // user flow still opens a QR until its documented 365-day draft cutoff.
+  const {id:owner}=await db.prepare("UPDATE djs SET verification_deadline=NULL, verification_due_at=NULL, verification_generation=NULL, verification_next_at=NULL WHERE email=? RETURNING id").bind(email).first();
+  const stale = now-365*24*hr;
+  const oldDraft = crypto.randomUUID(), validDraft = crypto.randomUUID(), oldCode=randomToken(24), validCode=randomToken(24);
+  await db.batch([
+    db.prepare("INSERT INTO events(id,dj_id,guest_token,name,duration,created_at) VALUES (?,?,?,?,?,?)")
+      .bind(oldDraft,owner,oldCode,"Expired old draft",24,stale),
+    db.prepare("INSERT INTO events(id,dj_id,guest_token,name,duration,created_at) VALUES (?,?,?,?,?,?)")
+      .bind(validDraft,owner,validCode,"Valid draft",24,stale+1),
+    ...Array.from({length:46},(_,i)=>db.prepare("INSERT INTO events(id,dj_id,guest_token,name,duration,created_at) VALUES (?,?,?,?,?,?)")
+      .bind(crypto.randomUUID(),owner,randomToken(24),`Retained draft ${i}`,24,now-2*hr))
+  ]);
+  assert.equal((await dj("events","GET",null,token)).body.events.length,50);
+  assert.equal((await dj("events","POST",{name:"Over verified cap"},token)).status,429);
+  assert.deepEqual((await guest(oldCode)).body,{name:null,state:"closed"});
+  assert.equal((await dj(`events/${oldDraft}/open`,"POST",null,token)).status,404);
+  assert.equal((await dj(`events/${oldDraft}/queue`,"GET",null,token)).status,404);
+  assert.equal((await dj(`events/${oldDraft}/alerts`,"PATCH",{alerts:"off"},token)).status,404);
+  assert.equal((await guest(validCode)).body.state,"draft");
+  assert.equal((await dj(`events/${validDraft}/open`,"POST",null,token)).status,200);
+  assert.equal((await guest(validCode)).body.state,"open");
+  await worker.scheduled({scheduledTime:now}, {...env,RESEND_API_KEY:undefined});
+  assert.equal(await db.prepare("SELECT id FROM events WHERE id=?").bind(oldDraft).first(),null);
+});
+
+test("signup and provider mail quotas are shared and reserved before delivery", async t => {
+  now = Math.ceil((now+24*hr)/(24*hr))*(24*hr);
+  const day=Math.floor(now/(24*hr));
+  await db.prepare("INSERT INTO daily_limits VALUES ('signup',?,19)").bind(day).run();
+  const register=(name,ip)=>call("/api/dj/account/register",{method:"POST",body:{email:`${name}@example.invalid`,password:"Synthetic quota password!"},ip});
+  const signups=await Promise.all([register("quota-one","192.0.2.71"),register("quota-two","192.0.2.72")]);
+  assert.equal(signups.filter(r=>r.status===201).length,1);
+  assert.equal(signups.filter(r=>r.status===429).length,1);
+  const allowedEmail=signups[0].status===201?"quota-one@example.invalid":"quota-two@example.invalid";
+  const delivered=[];
+  Object.assign(env,{RESEND_API_KEY:"mock",ACCOUNT_FROM:"accounts@example.com"});
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    assert.equal(url,"https://api.resend.com/emails");
+    delivered.push(JSON.parse(init.body).to[0]);
+    return Response.json({});
+  });
+  await db.batch([
+    db.prepare("INSERT INTO daily_limits VALUES ('recovery-mail',?,24)").bind(day),
+    db.prepare("INSERT INTO daily_limits VALUES ('verification-mail',?,24)").bind(day)
+  ]);
+  const secondID=crypto.randomUUID();
+  await db.prepare("INSERT INTO djs(id,email,access_hash,last_active_at,verification_due_at,verification_deadline,verification_generation,verification_next_at) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(secondID,"quota-second@example.invalid",await accessHash(secret,"pilot","synthetic-only"),now,now,now+6*24*hr,crypto.randomUUID(),now).run();
+  await db.prepare("UPDATE djs SET verification_due_at=?,verification_next_at=? WHERE email=?").bind(now,now,allowedEmail).run();
+  // Isolate scheduled verification candidates from earlier fixture accounts.
+  await db.prepare("UPDATE djs SET verification_next_at=NULL WHERE email NOT IN (?,?)").bind(allowedEmail,"quota-second@example.invalid").run();
+  const reset=(email,ip)=>call("/api/dj/account/code",{method:"POST",body:{email,purpose:"reset"},ip});
+  const recoveries=await Promise.all([reset(allowedEmail,"192.0.2.81"),reset("quota-second@example.invalid","192.0.2.82")]);
+  assert.deepEqual(recoveries.map(r=>r.status).sort(),[200,429]);
+  assert.equal(delivered.length,1);
+  await Promise.all([worker.scheduled({scheduledTime:now},env),worker.scheduled({scheduledTime:now},env)]);
+  assert.equal(delivered.length,2);
+  const deferred=await db.prepare("SELECT COUNT(*) AS n FROM djs WHERE verification_next_at=?").bind(now+24*hr).first();
+  assert.equal(deferred.n,1);
+  // Exactly one deferred verification can resume on the next day without
+  // resetting the still-valid account deadline or reusing the previous quota.
+  now+=24*hr;
+  await worker.scheduled({scheduledTime:now},env);
+  assert.equal(delivered.length,3);
+});
+
+test("synthetic SQL and markup-like text stays literal and accounts remain isolated", async () => {
+  now += 24 * hr;
+  const details=[["literal-a@example.invalid","192.0.2.91"],["literal-b@example.invalid","192.0.2.92"]];
+  const accounts=[];
+  for(const [email,ip] of details) {
+    const r=await call("/api/dj/account/register",{method:"POST",body:{email,password:"Only a synthetic safe password"},ip});
+    assert.equal(r.status,201);
+    accounts.push(r.body.token);
+  }
+  const bad=await call("/api/dj/sign-in",{method:"POST",body:{email:details[0][0],accessKey:"' OR 1=1 --"},ip:"192.0.2.93"});
+  assert.equal(bad.status,401);
+  const name="DJ's <b>literal</b>";
+  const evt=await dj("events","POST",{name},accounts[0]);
+  assert.equal(evt.status,201);
+  await dj(eventAction(evt.body,"open"),"POST",null,accounts[0]);
+  const title="Track ' OR 1=1 -- <b>literal</b>";
+  const r=await guest(codeFor(evt.body),{title},"192.0.2.95");
+  assert.equal(r.status,201);
+  const own=await dj(eventAction(evt.body,"queue"),"GET",null,accounts[0]);
+  assert.equal(own.body.event.name,name);
+  assert.equal(own.body.songs[0].title,title);
+  assert.equal((await dj(eventAction(evt.body,"queue"),"GET",null,accounts[1])).status,404);
+  assert.equal((await dj("events","GET",null,accounts[1])).body.events.length,0);
 });

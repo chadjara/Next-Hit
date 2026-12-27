@@ -1,12 +1,17 @@
 import { credential } from "./accounts.mjs";
 import { accountDeadline, accountIdleMs } from "./deadlines.mjs";
-import { attempt, networkAttempt, networks } from "./limits.mjs";
+import { attempt, networkAttempt, networks, edgeAttempt } from "./limits.mjs";
 import { containsLink } from "../public/song-text.js";
 import { accessHash, digest, randomToken } from "./crypto.mjs";
 import { APIError, alerts, boundedInt, cleanText, djAccessKey, djEmail, durations, guestFields, invalid } from "./validation.mjs";
 
 const minute = 60_000;
 const hour = 60 * minute;
+const day = 24 * hour;
+const draftLifetime = 365 * day;
+const draftLimit = 50;
+const pendingEventLimit = 3;
+const visibleEvent = "(expires_at > ? OR (expires_at IS NULL AND created_at > ?))";
 const tidy = timestamp => timestamp == null ? null : new Date(timestamp).toISOString();
 export const djProfile = dj => ({
   email: dj.email, apple: !!dj.apple_id, alerts: dj.alerts,
@@ -20,11 +25,11 @@ const closed = {
   closed: "Requests are closed."
 };
 export const eventState = (event, now) => {
-  if (!event) return "closed";
+  if (!event || (event.expires_at == null && event.created_at <= now - draftLifetime)) return "closed";
   if (event.expires_at == null) return "draft";
   return event.closed_at != null || event.expires_at <= now ? "closed" : "open";
 };
-const guestInfo = (event, now) => ({ name: event && (event.expires_at == null || event.expires_at > now) ? event.name : null, state: eventState(event, now) });
+const guestInfo = (event, now) => ({ name: event && (event.expires_at == null ? event.created_at > now - draftLifetime : event.expires_at > now) ? event.name : null, state: eventState(event, now) });
 
 function rate(message, seconds) {
   return new APIError(429, "rate_limited", message, { "Retry-After": String(seconds) });
@@ -78,7 +83,7 @@ const snapshot = `
       'count', s.count, 'status', s.status, 'firstSequence', s.first_seq, 'lastSequence', s.last_seq
     )) FROM (SELECT * FROM songs WHERE event_id = e.id ORDER BY first_seq) s
   ), '[]') AS songs
-  FROM events e WHERE e.id = ? AND e.dj_id = ? AND (e.expires_at IS NULL OR e.expires_at > ?)
+  FROM events e WHERE e.id = ? AND e.dj_id = ? AND (e.expires_at > ? OR (e.expires_at IS NULL AND e.created_at > ?))
 `;
 
 export class Store {
@@ -150,14 +155,25 @@ export class Store {
     const token = this.request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
     if (!token) throw unauthorized();
     const sessionID = await digest(token);
-    // Only an unexpired DJ session can advance activity. Guest requests never touch it.
-    const session = await this.query(`
-      UPDATE djs SET last_active_at = MAX(last_active_at, ?2)
-      WHERE id = (SELECT dj_id FROM sessions WHERE id = ?1 AND expires_at > ?2)
-        AND ${accountDeadline} > ?2
-      RETURNING *
-    `, sessionID, this.now).first();
+    const now = this.now;
+    // Read-only polling must not consume a D1 write on each refresh. Recheck the
+    // session in the periodic write so a revoked session cannot renew activity.
+    const lookup = () => this.query(`
+      SELECT d.* FROM djs d JOIN sessions s ON s.dj_id=d.id
+      WHERE s.id=?1 AND s.expires_at>?2 AND ${accountDeadline}>?2
+    `, sessionID, now).first();
+    let session = await lookup();
     if (!session) throw unauthorized();
+    await edgeAttempt(this.env.DJ_RATE_LIMIT, `${this.origin}:dj:${session.id}`);
+    if (session.last_active_at < now - hour) {
+      session = await this.query(`
+        UPDATE djs SET last_active_at=?2
+        WHERE id=(SELECT dj_id FROM sessions WHERE id=?1 AND expires_at>?2)
+          AND ${accountDeadline}>?2 AND last_active_at<?3
+        RETURNING *
+      `, sessionID, now, now - hour).first() ?? await lookup();
+      if (!session) throw unauthorized();
+    }
     return { ...session, session_id: sessionID };
   }
 
@@ -189,9 +205,9 @@ export class Store {
 
   async events(dj) {
     const { results } = await this.query(`
-      SELECT * FROM events WHERE dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
+      SELECT * FROM events WHERE dj_id = ? AND ${visibleEvent}
       ORDER BY created_at DESC, id
-    `, dj.id, this.now).all();
+    `, dj.id, this.now, this.now - draftLifetime).all();
     return results.map(event => asEvent(event, this.origin, this.now));
   }
 
@@ -200,13 +216,20 @@ export class Store {
     const duration = fields.duration ?? 24;
     if (!name) throw invalid("Enter an event name.");
     if (!durations.has(duration)) throw invalid("Choose 6, 12, 24, or 48 hours.");
+    const now = this.now;
+    // Enforce per-account limits atomically, including pending accounts, rather
+    // than trusting a possibly stale profile or a separate count preflight.
     const row = await this.query(`
       INSERT INTO events (id, dj_id, guest_token, name, duration, created_at)
-      SELECT ?, ?, ?, ?, ?, ? WHERE (
-        SELECT COUNT(*) FROM events WHERE dj_id = ? AND created_at > ?
-      ) < 15 RETURNING *
-    `, crypto.randomUUID(), dj.id, randomToken(24), name, duration, this.now, dj.id, this.now - hour).first();
-    if (!row) throw rate("Too many events were created recently. Try again later.", 3600);
+      SELECT ?1, d.id, ?2, ?3, ?4, ?5 FROM djs d
+      WHERE d.id=?6 AND ${accountDeadline}>?5
+        AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND created_at>?7)<15
+        AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND
+          (expires_at>?5 OR (expires_at IS NULL AND created_at>?8))) <
+          CASE WHEN d.verification_deadline IS NULL THEN ?9 ELSE ?10 END
+      RETURNING *
+    `, crypto.randomUUID(), randomToken(24), name, duration, now, dj.id, now-hour, now-draftLifetime, draftLimit, pendingEventLimit).first();
+    if (!row) throw rate("Event limit reached. Wait for an event to expire, or verify your account to increase the limit.", 3600);
     return asEvent(row, this.origin, this.now);
   }
 
@@ -214,9 +237,9 @@ export class Store {
     const now = this.now;
     const row = await this.query(`
       UPDATE events SET expires_at = COALESCE(expires_at, ? + duration * 3600000)
-      WHERE id = ? AND dj_id = ? AND closed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+      WHERE id = ? AND dj_id = ? AND closed_at IS NULL AND ${visibleEvent}
       RETURNING *
-    `, now, eventID, dj.id, now).first();
+    `, now, eventID, dj.id, now, now-draftLifetime).first();
     if (!row) {
       const event = await this.ownerEvent(dj, eventID);
       if (event.closed_at != null) throw new APIError(409, "event_closed", "Requests have already closed.");
@@ -240,23 +263,23 @@ export class Store {
   async override(dj, eventID, preference) {
     if (preference !== null && !alerts.has(preference)) throw invalid("Select a notification preference.");
     const row = await this.query(`
-      UPDATE events SET alerts = ? WHERE id = ? AND dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
+      UPDATE events SET alerts = ? WHERE id = ? AND dj_id = ? AND ${visibleEvent}
       RETURNING *
-    `, preference, eventID, dj.id, this.now).first();
+    `, preference, eventID, dj.id, this.now, this.now-draftLifetime).first();
     if (!row) throw missing();
     return asEvent(row, this.origin, this.now);
   }
 
   async ownerEvent(dj, eventID) {
     const row = await this.query(`
-      SELECT * FROM events WHERE id = ? AND dj_id = ? AND (expires_at IS NULL OR expires_at > ?)
-    `, eventID, dj.id, this.now).first();
+      SELECT * FROM events WHERE id = ? AND dj_id = ? AND ${visibleEvent}
+    `, eventID, dj.id, this.now, this.now-draftLifetime).first();
     if (!row) throw missing();
     return row;
   }
 
   async queue(dj, eventID) {
-    const row = await this.query(snapshot, eventID, dj.id, this.now).first();
+    const row = await this.query(snapshot, eventID, dj.id, this.now, this.now-draftLifetime).first();
     const now = this.now;
     if (!row || (row.expires_at != null && row.expires_at <= now)) throw missing();
     const songs = JSON.parse(row.songs).map(song => ({ ...song, ...songText(song), links: [] }));
@@ -275,12 +298,12 @@ export class Store {
   async guestEvent(code, submissionID = null) {
     // A replay must satisfy the same expiry checks as a new request.
     const event = await this.query(`
-      SELECT e.name, e.expires_at, e.closed_at, e.request_count, ${accountDeadline} AS account_deadline,
+      SELECT e.name, e.expires_at, e.created_at, e.closed_at, e.request_count, ${accountDeadline} AS account_deadline,
              r.id AS replay, r.title, r.artist
       FROM events e JOIN djs d ON d.id = e.dj_id
       LEFT JOIN requests r ON r.event_id = e.id AND r.submission_id = ?
-      WHERE e.guest_token = ? AND ${accountDeadline} > ?
-    `, submissionID, code, this.now).first();
+      WHERE e.guest_token = ? AND ${accountDeadline} > ? AND (e.expires_at IS NOT NULL OR e.created_at > ?)
+    `, submissionID, code, this.now, this.now-draftLifetime).first();
     return event?.account_deadline > this.now ? event : null;
   }
 
@@ -320,6 +343,8 @@ export async function cleanup(db, now) {
     db.prepare("DELETE FROM djs WHERE verification_deadline <= ?").bind(now),
     db.prepare("DELETE FROM djs WHERE verification_deadline IS NULL AND last_active_at <= ?").bind(now - accountIdleMs),
     db.prepare("DELETE FROM events WHERE expires_at <= ?").bind(now),
+    db.prepare("DELETE FROM events WHERE expires_at IS NULL AND created_at <= ?").bind(now-draftLifetime),
+    db.prepare("DELETE FROM daily_limits WHERE day < ?").bind(Math.floor(now/day)),
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM login_limits WHERE bucket < ?").bind(Math.floor(now / (10 * minute)))
   ]);

@@ -1,3 +1,5 @@
+import { APIError } from "./validation.mjs";
+
 const window = 10 * 60_000;
 
 // One IPv6 connection holds a whole /64, and a site can hold a /48, so counting full
@@ -27,4 +29,21 @@ export async function networkAttempt(store, domain, max) {
   const { near, site } = await store.network(domain);
   if (!await attempt(store, near, max)) return false;
   return near === site || await attempt(store, site, max * 3);
+}
+
+// Locality-based admission control happens before D1. It is intentionally
+// approximate; strict global daily provider budgets use D1 below.
+export async function edgeAttempt(binding, key) {
+  if (!binding) throw new APIError(503, "unavailable", "Next Hit is temporarily unavailable.", {"Retry-After":"30"});
+  if (!(await binding.limit({ key })).success)
+    throw new APIError(429, "rate_limited", "Too many requests. Try again shortly.", {"Retry-After":"60"});
+}
+
+const dayMs = 86_400_000;
+// Persistent UTC-day allowance, reserved before the side effect. Count failures
+// too because an ambiguous provider response may already have consumed quota.
+export async function dailyAttempt(db, scope, now, max) {
+  return Boolean(await db.prepare(`INSERT INTO daily_limits(scope,day,attempts)
+    VALUES (?,?,1) ON CONFLICT(scope,day) DO UPDATE SET attempts=attempts+1
+    WHERE attempts<? RETURNING attempts`).bind(scope,Math.floor(now/dayMs),max).first());
 }

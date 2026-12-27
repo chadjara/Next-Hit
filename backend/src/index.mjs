@@ -1,4 +1,5 @@
 import { emailAccount, appleAccount, removeAccount, registerAccount, confirmAccount, resendConfirmation, sendDueConfirmations } from "./accounts.mjs";
+import { edgeAttempt } from "./limits.mjs";
 import { cleanup, djProfile, Store } from "./store.mjs";
 import { cleanupDue, flushDueAlerts, pushEnabled, queueAlert } from "./push.mjs";
 import { APIError, guestToken, input, invalid, songStatuses, uuid } from "./validation.mjs";
@@ -59,6 +60,13 @@ async function guestAPI(store, request, env, ctx, code) {
 
 async function djAPI(store, request, route) {
   const method = request.method;
+  // Enforce a coarse per-location service budget before hitting D1, plus a
+  // per-network budget for pre-authentication and per-account after auth.
+  const scope = store.origin;
+  await edgeAttempt(store.env.DJ_GLOBAL_LIMIT, scope);
+  const { near, site } = await store.network("dj-api");
+  await edgeAttempt(store.env.DJ_RATE_LIMIT, scope + ":near:" + near);
+  if (near !== site) await edgeAttempt(store.env.DJ_RATE_LIMIT, scope + ":site:" + site);
   if (route === "sign-in") {
     if (method !== "POST") throw wrongMethod("POST");
     return json(await store.signIn(await input(request)));

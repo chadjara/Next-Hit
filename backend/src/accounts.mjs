@@ -1,7 +1,7 @@
 import { APIError, invalid } from "./validation.mjs";
 import { accessHash, base64url, randomToken } from "./crypto.mjs";
 import { accountDeadline } from "./deadlines.mjs";
-import { attempt, networkAttempt } from "./limits.mjs";
+import { attempt, networkAttempt, dailyAttempt } from "./limits.mjs";
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 
 const minute = 60000;
@@ -33,6 +33,11 @@ export function credential(env, key, stored) {
 }
 
 const day = 24 * 60 * minute;
+// Conservative app-local daily ceilings leave room for other uses of the
+// shared email provider. Never auto-upgrade a service plan or retry unboundedly.
+const dailySignups = 20;
+const dailyVerificationMail = 25;
+const dailyRecoveryMail = 25;
 
 function emailAddress(value) {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -52,6 +57,7 @@ export async function registerAccount(store, fields) {
   await limitNetwork(store, "signup", 6);
   await limit(store, "signup-global", 120);
   const now = store.now;
+  if (!await dailyAttempt(store.db, "signup", now, dailySignups)) throw limited();
   const hash = await passwordHash(store.env, fields.password);
   const dj = await store.query(`INSERT INTO djs (
     id,email,access_hash,last_active_at,verification_due_at,verification_deadline,
@@ -59,7 +65,7 @@ export async function registerAccount(store, fields) {
   ) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING *`,
     crypto.randomUUID(), email, hash, now, now + day, now + 7 * day,
     crypto.randomUUID(), now + day).first();
-  if (!dj) throw new APIError(409, "account_exists", "Sign in or use Forgot Password for this email.");
+  if (!dj) throw new APIError(409, "account_exists", "Could not create an account. Try signing in or using Forgot Password.");
   return store.session(dj, hash);
 }
 
@@ -115,6 +121,13 @@ export async function sendDueConfirmations(db, env, now) {
       WHERE id=? AND verification_next_at<=? AND verification_deadline>?
       RETURNING email, verification_generation`).bind(now + 15 * minute, id, now, now).first();
     if (!row) return;
+    if (!await dailyAttempt(db, "verification-mail", now, dailyVerificationMail)) {
+      // Defer until the next UTC day rather than hammering the provider or D1.
+      await db.prepare(`UPDATE djs SET verification_next_at=?
+        WHERE id=? AND verification_generation=? AND verification_next_at=?`)
+        .bind((Math.floor(now/day)+1)*day, id, row.verification_generation, now+15*minute).run();
+      return;
+    }
     try {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -157,6 +170,10 @@ export async function emailAccount(store, fields, send) {
       proof=excluded.proof, expires_at=excluded.expires_at, attempts=0, dj_id=excluded.dj_id
       WHERE account_codes.expires_at <= ? RETURNING proof`, address, hash, now + 10 * minute, existing.id, now + 9 * minute).first();
     if (!inserted) throw limited();
+    if (!await dailyAttempt(store.db, "recovery-mail", now, dailyRecoveryMail)) {
+      await store.query("DELETE FROM account_codes WHERE address_hash=? AND proof=?", address, hash).run();
+      throw limited();
+    }
     const text = `Use ${code} to reset your password. This code expires in 10 minutes.`;
     try {
       const response = await fetch("https://api.resend.com/emails", {

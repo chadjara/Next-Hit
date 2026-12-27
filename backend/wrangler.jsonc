@@ -11,6 +11,10 @@
     "database_id": "00000000-0000-4000-8000-000000000000",
     "migrations_dir": "migrations"
   }],
+  "ratelimits": [
+    { "name": "DJ_RATE_LIMIT", "namespace_id": "312791483", "simple": { "limit": 90, "period": 60 } },
+    { "name": "DJ_GLOBAL_LIMIT", "namespace_id": "312791484", "simple": { "limit": 600, "period": 60 } }
+  ],
   "vars": { "ACCOUNT_FROM": "Next Hit <accounts@cjaratech.com>", "EVENT_REQUEST_CAP": "150", "GUEST_RATE_PER_MINUTE": "20" },
   "triggers": { "crons": ["* * * * *"] }
 }
