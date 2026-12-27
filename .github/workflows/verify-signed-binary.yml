@@ -1,0 +1,23 @@
+name: Verify signed Next Hit binary (no upload)
+on:
+  push:
+    branches: [security/verify-signed-next-hit]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'chadjara/Next-Hit' && github.ref == 'refs/heads/security/verify-signed-next-hit'
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and verify local signed IPA
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN || 'https://nexthit.cjaratech.com' }}
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: bash ios/verify-distribution.sh
