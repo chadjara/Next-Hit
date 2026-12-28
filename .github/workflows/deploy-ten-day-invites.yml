@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Validate exact reviewed source
         run: |
           git merge-base --is-ancestor 73c6e1f2eee2770bf1b40aeec32f46c30f6fb4bf HEAD
