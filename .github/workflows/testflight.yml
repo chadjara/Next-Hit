@@ -1,29 +1,48 @@
 name: Upload to internal TestFlight
 on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub-hosted macOS runner
-        type: choice
-        default: macos-26
-        options: [macos-26, macos-26-intel]
-
+  push:
+    branches: [release/testflight-ten-day-invites-20261228]
 permissions:
   contents: read
-
 concurrency:
   group: next-hit-testflight
-
+  cancel-in-progress: false
 jobs:
   upload:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 35
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/release/testflight-ten-day-invites-20261228'
+    runs-on: macos-26-intel
+    timeout-minutes: 50
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Archive, sign, and upload
+          fetch-depth: 2
+      - name: Verify reviewed source
+        run: |
+          test "$(git rev-parse HEAD^)" = "73c6e1f2eee2770bf1b40aeec32f46c30f6fb4bf"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/testflight.yml ios/verify-and-upload-ten-day-invites.sh)"
+      - name: Build and test Next Hit
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          phones = [(runtime, phone) for runtime, devices in runtimes.items()
+                    if ".iOS-" in runtime for phone in devices
+                    if phone["name"].startswith("iPhone")]
+          if not phones:
+              sys.exit("No iPhone simulator is installed")
+          phones.sort(key=lambda item: ("e" in item[1]["name"].split()[-1] or "SE" in item[1]["name"],
+                                      tuple(map(int, item[0].split("iOS-")[-1].split("-")))), reverse=True)
+          print(phones[0][1]["udid"])
+          ')
+          xcodebuild test -project ios/NextHit.xcodeproj -scheme NextHit \
+            -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/NextHit.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Archive, verify and upload signed IPA
         env:
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
@@ -31,6 +50,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN || 'https://nexthit.cjaratech.com' }}
+          NEXT_HIT_API_ORIGIN: 'https://nexthit.cjaratech.com'
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-        run: bash ios/testflight.sh
+        run: bash ios/verify-and-upload-ten-day-invites.sh
