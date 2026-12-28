@@ -2,6 +2,18 @@ import XCTest
 @testable import NextHit
 
 final class NextHitTests: XCTestCase {
+    func testRequestWindowLabelsAndMaximum() {
+        XCTAssertEqual(RequestWindow.options, [6, 12, 24, 48, 72, 120, 168, 240])
+        XCTAssertEqual(RequestWindow.label(24), "24 hours")
+        XCTAssertEqual(RequestWindow.label(48), "2 days")
+        XCTAssertEqual(RequestWindow.label(240), "10 days")
+        XCTAssertEqual(RequestWindow.compactLabel(240), "10d")
+        let event = EventSummary(id: "long", name: "Advance requests", duration: 240, state: .draft,
+                                 closesAt: nil, guestURL: URL(string: "https://next-hit.test/r/example")!,
+                                 alerts: nil, requestCount: 0)
+        XCTAssertEqual(event.durationLabel, "10 days")
+    }
+
     func testReorderAcrossStatesAndReconcileAfterRefresh() {
         let ids = ["live", "draft", "closed"]
         let moved = EventOrder.moved(ids, from: 2, to: 0)

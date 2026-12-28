@@ -39,7 +39,7 @@ function asEvent(row, origin, now) {
   return {
     id: row.id,
     name: row.name,
-    duration: row.duration,
+    duration: row.extended_duration ?? row.duration,
     state: eventState(row, now),
     closesAt: tidy(row.expires_at),
     guestURL: new URL(`/r/${row.guest_token}`, origin).href,
@@ -215,20 +215,20 @@ export class Store {
     const name = cleanText(fields.name, 90, "event name");
     const duration = fields.duration ?? 24;
     if (!name) throw invalid("Enter an event name.");
-    if (!durations.has(duration)) throw invalid("Choose 6, 12, 24, or 48 hours.");
+    if (!durations.has(duration)) throw invalid("Choose 6, 12, or 24 hours, or 2, 3, 5, 7, or 10 days.");
     const now = this.now;
     // Enforce per-account limits atomically, including pending accounts, rather
     // than trusting a possibly stale profile or a separate count preflight.
     const row = await this.query(`
-      INSERT INTO events (id, dj_id, guest_token, name, duration, created_at)
-      SELECT ?1, d.id, ?2, ?3, ?4, ?5 FROM djs d
+      INSERT INTO events (id, dj_id, guest_token, name, duration, created_at, extended_duration)
+      SELECT ?1, d.id, ?2, ?3, ?4, ?5, ?11 FROM djs d
       WHERE d.id=?6 AND ${accountDeadline}>?5
         AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND created_at>?7)<15
         AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND
           (expires_at>?5 OR (expires_at IS NULL AND created_at>?8))) <
           CASE WHEN d.verification_deadline IS NULL THEN ?9 ELSE ?10 END
       RETURNING *
-    `, crypto.randomUUID(), randomToken(24), name, duration, now, dj.id, now-hour, now-draftLifetime, draftLimit, pendingEventLimit).first();
+    `, crypto.randomUUID(), randomToken(24), name, Math.min(duration, 48), now, dj.id, now-hour, now-draftLifetime, draftLimit, pendingEventLimit, duration > 48 ? duration : null).first();
     if (!row) throw rate("Event limit reached. Wait for an event to expire, or verify your account to increase the limit.", 3600);
     return asEvent(row, this.origin, this.now);
   }
@@ -236,7 +236,7 @@ export class Store {
   async open(dj, eventID) {
     const now = this.now;
     const row = await this.query(`
-      UPDATE events SET expires_at = COALESCE(expires_at, ? + duration * 3600000)
+      UPDATE events SET expires_at = COALESCE(expires_at, ? + COALESCE(extended_duration, duration) * 3600000)
       WHERE id = ? AND dj_id = ? AND closed_at IS NULL AND ${visibleEvent}
       RETURNING *
     `, now, eventID, dj.id, now, now-draftLifetime).first();

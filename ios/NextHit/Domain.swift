@@ -64,6 +64,19 @@ struct EmailConfirmation: Equatable {
     }
 }
 
+enum RequestWindow {
+    static let options = [6, 12, 24, 48, 72, 120, 168, 240]
+
+    static func label(_ hours: Int) -> String {
+        if hours >= 48 && hours.isMultiple(of: 24) { return "\(hours / 24) days" }
+        return hours == 1 ? "1 hour" : "\(hours) hours"
+    }
+
+    static func compactLabel(_ hours: Int) -> String {
+        hours >= 48 && hours.isMultiple(of: 24) ? "\(hours / 24)d" : "\(hours)h"
+    }
+}
+
 struct EventSummary: Decodable, Identifiable {
     let id: String
     let name: String
@@ -74,6 +87,7 @@ struct EventSummary: Decodable, Identifiable {
     let alerts: AlertMode?
     let requestCount: Int
 
+    var durationLabel: String { RequestWindow.label(duration) }
     var requestLabel: String { requestCount == 1 ? "1 request" : "\(requestCount) requests" }
 }
 

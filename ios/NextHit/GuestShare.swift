@@ -82,7 +82,7 @@ struct GuestShareView: View {
     private var instructions: String {
         switch event.state {
         case .draft:
-            "Guests can scan now. Tap Open Requests to let them send songs for \(event.duration) hours."
+            "Guests can scan now. Tap Open Requests to let them send songs for \(event.durationLabel)."
         case .open:
             "Scan to request a song."
         case .closed:

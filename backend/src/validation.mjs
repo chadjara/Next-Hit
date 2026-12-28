@@ -9,7 +9,7 @@ export class APIError extends Error {
 
 export const invalid = message => new APIError(400, "invalid_input", message);
 export const alerts = new Set(["off", "grouped", "every"]);
-export const durations = new Set([6, 12, 24, 48]);
+export const durations = new Set([6, 12, 24, 48, 72, 120, 168, 240]);
 export const songStatuses = new Set(["pending", "next", "played", "skipped"]);
 export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const guestToken = /^[A-Za-z0-9_-]{32}$/;

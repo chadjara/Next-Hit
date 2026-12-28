@@ -102,7 +102,7 @@ struct QueueScreen: View {
                 } }
             }
         } message: {
-            if let event = model.event { Text("Guests can send songs for \(event.duration) hours from now.") }
+            if let event = model.event { Text("Guests can send songs for \(event.durationLabel) from now.") }
         }
         .confirmationDialog("Close requests early?", isPresented: $confirmingClose, titleVisibility: .visible) {
             Button("Close Requests", role: .destructive) {
@@ -314,7 +314,7 @@ struct QueueContent: View {
                 .tracking(-0.7)
                 .accessibilityAddTraits(.isHeader)
             if event.state == .draft {
-                BoothMessage(text: "Guests can scan the code now, but they can’t send songs yet. Open requests to start the \(event.duration)-hour timer.")
+                BoothMessage(text: "Guests can scan the code now, but they can’t send songs yet. Open requests to start the request window of \(event.durationLabel).")
                 Button(action: onOpen) {
                     Label("Open Requests", systemImage: "lock.open")
                 }

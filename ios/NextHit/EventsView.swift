@@ -378,7 +378,7 @@ private struct EventRow: View {
     }
 
     private var schedule: String {
-        guard let cutoff = event.closesAt else { return "\(event.duration) hours · Timer hasn’t started" }
+        guard let cutoff = event.closesAt else { return "\(event.durationLabel) · Timer hasn’t started" }
         let when = cutoff.formatted(.dateTime.month(.abbreviated).day().hour().minute())
         return event.state == .open ? "Closes \(when)" : "Queue until \(when)"
     }
@@ -415,11 +415,15 @@ struct CreateEventView: View {
                         FieldLabel("Request window")
                         let columns = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge ? 2 : 4)
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
-                            ForEach([6, 12, 24, 48], id: \.self) { hours in
+                            ForEach(RequestWindow.options, id: \.self) { hours in
                                 durationButton(hours)
                             }
                         }
-                        BoothMessage(text: "Guests can send songs for \(duration) hours from the moment you open requests.")
+                        BoothMessage(text: "Guests can send songs for \(RequestWindow.label(duration)) from the moment you open requests.")
+                        if let deadline = app.profile?.verificationDeadline,
+                           Date().addingTimeInterval(TimeInterval(duration) * 3600) >= deadline {
+                            BoothMessage(text: "Verify your email before your account deadline to keep this invite open for the full request window.", warning: true)
+                        }
                     }
                     Divider().overlay(Booth.line)
                     if let error { BoothMessage(text: error, warning: true) }
@@ -474,7 +478,7 @@ struct CreateEventView: View {
             duration = hours
             focused = false
         } label: {
-            Text("\(hours)h")
+            Text(RequestWindow.compactLabel(hours))
                 .font(Booth.type(16, strong: true))
                 .foregroundStyle(selected ? Booth.violet : Booth.ink)
                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -483,7 +487,7 @@ struct CreateEventView: View {
                 .animation(.easeOut(duration: 0.16), value: selected)
         }
         .buttonStyle(BoothTapStyle(scale: 0.92))
-        .accessibilityLabel("\(hours) hours")
+        .accessibilityLabel(RequestWindow.label(hours))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

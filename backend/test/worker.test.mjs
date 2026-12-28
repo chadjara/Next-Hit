@@ -343,13 +343,51 @@ test("rate limits atomically, enforces capacity, and retains early-closed queues
   assert.equal((await dj(eventAction(created, "open"), "POST")).status, 409);
 });
 
-test("server commits all four expiry options and scheduled cleanup cascades without traffic", async () => {
+test("long draft starts its timer only when opened, rejects unsupported windows and preserves legacy rows", async () => {
+  const anchor = now;
+  for (const duration of [0, -1, 49, 241, 264, 240.5, "240"]) {
+    assert.equal((await dj("events", "POST", { name: "Invalid duration", duration })).status, 400);
+  }
+  const initial = await dj("events", "POST", { name: "Advance requests", duration: 240 });
+  assert.equal(initial.status, 201);
+  const draft = initial.body;
+  assert.equal(draft.duration, 240);
+  assert.equal(draft.closesAt, null);
+  assert.equal((await guest(codeFor(draft))).body.state, "draft");
+  assert.equal((await guest(codeFor(draft), { title: "Not yet" })).status, 409);
+  const stored = await db.prepare("SELECT duration,extended_duration FROM events WHERE id=?").bind(draft.id).first();
+  assert.deepEqual(stored, { duration: 48, extended_duration: 240 });
+  await assert.rejects(db.prepare("UPDATE events SET extended_duration=241 WHERE id=?").bind(draft.id).run(), /CHECK constraint/i);
+
+  // A legacy writer can still create an old 48-hour draft, with no override.
+  const legacy = crypto.randomUUID();
+  await db.prepare("INSERT INTO events(id,dj_id,guest_token,name,duration,created_at) VALUES(?,?,?,?,?,?)")
+    .bind(legacy, aID, randomToken(24), "Legacy draft", 48, now).run();
+  assert.equal((await dj(eventAction({id:legacy}, "queue"), "GET")).body.event.duration, 48);
+
+  now = anchor + 3 * hr;
+  try {
+    const opened = (await dj(eventAction(draft, "open"), "POST")).body;
+    assert.equal(opened.closesAt, new Date(now + 240 * hr).toISOString());
+    assert.equal((await dj(eventAction(draft, "open"), "POST")).body.closesAt, opened.closesAt);
+    const legacyOpen = (await dj(eventAction({id:legacy}, "open"), "POST")).body;
+    assert.equal(legacyOpen.closesAt, new Date(now + 48 * hr).toISOString());
+  } finally {
+    now = anchor;
+    await db.prepare("DELETE FROM events WHERE id IN (?,?)").bind(draft.id,legacy).run();
+  }
+});
+
+test("server commits all eight expiry options and scheduled cleanup cascades without traffic", async () => {
   const anchor = now;
   const initials = [];
-  for (const duration of [6, 12, 24, 48]) {
+  for (const duration of [6, 12, 24, 48, 72, 120, 168, 240]) {
     const created = (await dj("events", "POST", { name: `Duration ${duration}`, duration })).body;
+    assert.equal(created.duration, duration);
+    assert.equal(created.closesAt, null);
     const path = eventAction(created, "open");
     const opened = (await dj(path, "POST")).body;
+    assert.equal(opened.duration, duration);
     assert.equal(opened.closesAt, new Date(anchor + duration * hr).toISOString());
     assert.equal((await dj(path, "POST")).body.closesAt, opened.closesAt);
     assert.equal((await guest(codeFor(created), { title: "Keep until cutoff" }, `203.0.113.${duration}`)).status, 201);
@@ -360,6 +398,10 @@ test("server commits all four expiry options and scheduled cleanup cascades with
     now = anchor + duration * hr - 1;
     assert.equal((await dj(eventAction(event, "queue"), "GET")).status, 200);
     assert.equal((await guest(codeFor(event))).body.state, "open");
+    if (duration === 240) {
+      assert.equal((await guest(codeFor(event), { title: "Final day request" }, "198.51.100.201")).status, 201);
+      assert.equal((await dj(eventAction(event, "queue"), "GET", undefined, b)).status, 404);
+    }
     now++;
     assert.equal((await dj(eventAction(event, "queue"), "GET")).status, 404);
     assert.equal((await guest(codeFor(event), { title: "At cutoff" })).status, 410);

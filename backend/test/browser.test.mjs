@@ -24,7 +24,9 @@ async function api(path, method, body, token) {
 test("small iPhone guest flow accepts song text and preserves draft, retry and closure states", async () => {
   assert.ok(browserPath, "Set CHROMIUM_BIN to an installed Chromium executable.");
   const { token } = await api("sign-in", "POST", { email, accessKey: invitation() });
-  const draft = await api("events", "POST", { name: "Harper & Miles", duration: 48 }, token);
+  const draft = await api("events", "POST", { name: "Harper & Miles", duration: 240 }, token);
+  assert.equal(draft.duration, 240);
+  assert.equal(draft.closesAt, null);
   const path = new URL(draft.guestURL).pathname;
   const browser = await chromium.launch({ executablePath: browserPath, args: ["--no-sandbox"] });
   try {
