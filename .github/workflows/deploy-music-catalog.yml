@@ -1,0 +1,73 @@
+name: Deploy verified independent Next Hit music catalog
+on:
+  push:
+    branches: [release/music-catalog-backend-20261229]
+    paths: [.github/workflows/deploy-music-catalog.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: next-hit-backend
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/release/music-catalog-backend-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate exact reviewed source
+        run: |
+          git merge-base --is-ancestor 1eac97f6340ff1d6dd5ee8c4944d80dbf2b99cf7 HEAD
+          test "$(git diff --name-only 1eac97f6340ff1d6dd5ee8c4944d80dbf2b99cf7 HEAD)" = "$(printf '%s\n' .github/workflows/deploy-music-catalog.yml backend/scripts/deploy-music-catalog.sh)"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci && npm test && node --test test/catalog.test.mjs
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: '18129524019,18128679688,18129817566,18130297128,18130396837,18130855906,18128909114'
+          repository: chadjara/Next-Hit
+          run-id: 52484468497
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/catalog-recovered
+      - name: Rebuild static indexes from the verified owner backup
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/catalog-recovered"
+          test "$(find "$work" -maxdepth 1 -name 'catalog-part-*' | wc -l)" -eq 7
+          cat "$work"/catalog-part-* > "$work/catalog.sqlite.zst"
+          printf '%s  %s\n' 'dba749e479dd109c872bd634ffd13925c1e921827eb5683b98fbe0291d35f13f' "$work/catalog.sqlite.zst" | sha256sum -c -
+          NEXT_HIT_CATALOG_SNAPSHOT="$work/catalog.sqlite.zst" bash catalog/prepare.sh
+          node -e 'const m=require("./public/catalog/20261217/manifest.json"); if(m.recordings!==728751||m.artists!==1548||m.files>19500||m.maxLookup>230000||m.maxSearch>1048576)process.exit(1); console.log("CATALOG_MANIFEST_OK",JSON.stringify(m))'
+          npm run build
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: Test real catalog, manual requests, pause and deletion in browser
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          printf 'AUTH_PEPPER=%s\n' "$(openssl rand -hex 32)" > .dev.vars
+          trap 'rm -f .dev.vars; if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
+          npx --no-install wrangler d1 migrations apply DB --local
+          npm run dev > "$RUNNER_TEMP/next-hit-local.log" 2>&1 &
+          server=$!
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:3000/ >/dev/null
+          CHROMIUM_BIN="$(command -v google-chrome || command -v chromium)" npm run test:browser
+      - name: Validate inactive version, activate and verify without database changes
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: bash scripts/deploy-music-catalog.sh
