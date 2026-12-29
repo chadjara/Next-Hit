@@ -1,0 +1,47 @@
+name: Read-only Next Hit build 20.1 TestFlight status
+on:
+  push:
+    branches: [release/status-accent-colors-20-1]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read exact Apple build and existing tester access
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { sign } from 'node:crypto';
+          const { ASC_ISSUER_ID: iss, ASC_KEY_ID: kid, ASC_PRIVATE_KEY: key } = process.env;
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const iat = Math.floor(Date.now() / 1000);
+          const input = encode({alg:'ES256',typ:'JWT',kid})+'.'+encode({iss,iat,exp:iat+300,aud:'appstoreconnect-v1'});
+          const jwt=input+'.'+sign('sha256',Buffer.from(input),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
+          const root='https://api.appstoreconnect.apple.com/v1/';
+          async function get(path) {
+            const response=await fetch(new URL(path,root),{method:'GET',headers:{authorization:'Bearer '+jwt},redirect:'error',signal:AbortSignal.timeout(15000)});
+            if(!response.ok) throw new Error('Apple GET HTTP '+response.status);
+            return response.json();
+          }
+          const query=new URLSearchParams({'filter[app]':'6846204228','filter[version]':'20.1','filter[preReleaseVersion.platform]':'IOS','include':'buildBetaDetail,betaGroups','fields[betaGroups]':'name,isInternalGroup,hasAccessToAllBuilds','limit':'2'});
+          const result=await get('builds?'+query);
+          const builds=result.data.filter(b=>b.attributes.version==='20.1');
+          if(builds.length!==1)throw new Error('Expected one exact Next Hit build');
+          const b=builds[0], a=b.attributes;
+          const details=(result.included??[]).find(x=>x.type==='buildBetaDetails')??(await get('builds/'+encodeURIComponent(b.id)+'/buildBetaDetail')).data;
+          console.log('Next Hit exact build 20.1 processing: '+a.processingState);
+          console.log('Internal build state: '+details.attributes.internalBuildState);
+          console.log('Internal audience: '+a.buildAudienceType);
+          console.log('Expired: '+a.expired);
+          const related=(result.included??[]).filter(x=>x.type==='betaGroups'&&x.attributes.isInternalGroup&&x.attributes.name==='Personal Testing');
+          const gq=new URLSearchParams({'filter[app]':'6846204228','filter[name]':'Personal Testing','filter[isInternalGroup]':'true','fields[betaGroups]':'name,isInternalGroup,hasAccessToAllBuilds'});
+          const groups=(await get('betaGroups?'+gq)).data.filter(x=>x.attributes.isInternalGroup&&x.attributes.name==='Personal Testing');
+          const assigned=related.length>0||groups.some(x=>x.attributes.hasAccessToAllBuilds);
+          console.log('Personal Testing has access: '+assigned);
+          if(a.expired||a.processingState!=='VALID'||details.attributes.internalBuildState!=='IN_BETA_TESTING'||!assigned)throw new Error('Build not confirmed ready for Personal Testing');
+          console.log('TESTFLIGHT_PERSONAL_TESTING_READY=PASS');
+          JS
