@@ -1,0 +1,131 @@
+name: Build and test independent Next Hit catalog
+on:
+  push:
+    branches: [release/music-catalog-build-retry-20261229]
+    paths: [.github/workflows/build-music-catalog.yml]
+permissions:
+  contents: read
+concurrency:
+  group: next-hit-catalog-build
+  cancel-in-progress: false
+jobs:
+  catalog:
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/release/music-catalog-build-retry-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify reviewed source
+        run: |
+          git merge-base --is-ancestor 0e52a30ce374335f903519fb74c4747c53274823 HEAD
+          test "$(git diff --name-only 0e52a30ce374335f903519fb74c4747c53274823 HEAD)" = ".github/workflows/build-music-catalog.yml"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify backend tests before metadata import
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npm ci && npm test && node --test test/catalog.test.mjs
+      - name: Verify streaming compressed metadata importer
+        run: python3 catalog/test_import.py
+      - name: Retrieve and check the pinned open metadata snapshot
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/catalog-work"
+          cd "$RUNNER_TEMP/catalog-work"
+          url='https://data.metabrainz.org/pub/musicbrainz/canonical_data/musicbrainz-canonical-dump-20261217-080002/musicbrainz-canonical-dump-20261217-080002.tar.zst'
+          for attempt in 1 2 3; do
+            if curl --fail --location --continue-at - --max-time 1500 --output canonical.tar.zst "$url"; then break; fi
+            sleep 30
+          done
+          printf '%s  canonical.tar.zst\n' '1f303a2afc2527dda97bed8081c900182265d46d829f52baa905d8df42b48dd9' | sha256sum -c -
+      - name: Import and validate the owner-controlled SQLite catalog
+        id: backup
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/catalog-work"
+          python3 catalog/import.py "$work/canonical.tar.zst" "$work/Next-Hit-Music-Catalog.sqlite"
+          python3 - "$work/Next-Hit-Music-Catalog.sqlite" <<'PY'
+          import sqlite3,sys
+          db=sqlite3.connect(sys.argv[1])
+          assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+          print("SQLITE_INTEGRITY=PASS")
+          print("Recordings:", db.execute("SELECT count(*) FROM recordings").fetchone()[0])
+          PY
+          zstd -T2 -8 "$work/Next-Hit-Music-Catalog.sqlite" -o "$work/catalog.sqlite.zst"
+          test "$(stat -c%s "$work/catalog.sqlite.zst")" -le 67108864
+          mkdir -p "$work/backup"
+          split -b 12582912 -d -a 2 "$work/catalog.sqlite.zst" "$work/backup/catalog-part-"
+          (cd "$work"; sha256sum catalog.sqlite.zst) > "$work/backup/catalog.sqlite.zst.sha256"
+          cp catalog/README.md "$work/backup/README.md"
+          ls -lh "$work/backup"
+          for n in 01 02 03 04 05; do if [[ -f "$work/backup/catalog-part-$n" ]]; then echo "part$n=true" >> "$GITHUB_OUTPUT"; fi; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: catalog-snapshot-00
+          path: |
+            ${{ runner.temp }}/catalog-work/backup/catalog-part-00
+            ${{ runner.temp }}/catalog-work/backup/catalog.sqlite.zst.sha256
+            ${{ runner.temp }}/catalog-work/backup/README.md
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part01 == 'true'
+        with:
+          name: catalog-snapshot-01
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-01
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part02 == 'true'
+        with:
+          name: catalog-snapshot-02
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-02
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part03 == 'true'
+        with:
+          name: catalog-snapshot-03
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-03
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part04 == 'true'
+        with:
+          name: catalog-snapshot-04
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-04
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part05 == 'true'
+        with:
+          name: catalog-snapshot-05
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-05
+          retention-days: 7
+          compression-level: 0
+      - name: Build real search assets and confirm free-tier budget
+        run: |
+          set -euo pipefail
+          node catalog/build.mjs "$RUNNER_TEMP/catalog-work/Next-Hit-Music-Catalog.sqlite" public/catalog/20261217
+          node -e 'const m=require("./public/catalog/20261217/manifest.json"); if(m.recordings<10000||m.artists<500||m.files>19500||m.maxLookup>230000)process.exit(1); console.log("CATALOG_MANIFEST_OK",JSON.stringify(m))'
+          npm run build
+      - name: Test real catalog and manual flow on mobile-sized Chromium
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          printf 'AUTH_PEPPER=%s\n' "$(openssl rand -hex 32)" > .dev.vars
+          trap 'rm -f .dev.vars; if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
+          npx --no-install wrangler d1 migrations apply DB --local
+          npm run dev > "$RUNNER_TEMP/next-hit-local.log" 2>&1 &
+          server=$!
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:3000/ >/dev/null
+          CHROMIUM_BIN="$(command -v google-chrome || command -v chromium)" NEXT_HIT_GUEST_SCREENSHOT="$RUNNER_TEMP/catalog-guest.png" npm run test:browser
+          echo REAL_CATALOG_BROWSER_PASS
