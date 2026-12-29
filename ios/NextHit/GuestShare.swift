@@ -8,6 +8,7 @@ struct GuestShareView: View {
     var onOpenRequests: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copied = false
     @State private var qr: UIImage?
@@ -38,7 +39,7 @@ struct GuestShareView: View {
                             .resizable()
                             .interpolation(.none)
                             .scaledToFit()
-                            .frame(maxWidth: 280)
+                            .frame(maxWidth: BoothLayout.qrWidth(widthClass))
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .accessibilityLabel("Guest QR code for \(event.name)")
                     }
@@ -57,7 +58,7 @@ struct GuestShareView: View {
                         }
                     }
                 }
-                .frame(maxWidth: 420)
+                .frame(maxWidth: BoothLayout.sharingWidth(widthClass))
                 .padding(20)
                 .frame(maxWidth: .infinity)
             }

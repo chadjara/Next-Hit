@@ -227,9 +227,11 @@ struct EventListContent: View {
 }
 
 private struct EventListMargins: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var widthClass
+
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: 540)
+            .frame(maxWidth: BoothLayout.eventWidth(widthClass))
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
             .listRowInsets(EdgeInsets())

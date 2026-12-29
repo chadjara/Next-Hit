@@ -1,6 +1,6 @@
 # Next Hit
 
-Next Hit gives mobile DJs a private iPhone queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. The app displays guest requests as plain text.
+Next Hit gives mobile DJs a private iPhone and iPad queue and guests a QR-linked song request form. This standalone app contains one Cloudflare Worker, one D1 schema, the guest website, and an iOS 17+ SwiftUI project. The app displays guest requests as plain text.
 
 ## DJ accounts
 
@@ -71,6 +71,8 @@ Use **Deploy Next Hit backend** on `main` to update the existing service. Check 
 Select **verify_accounts** to check the service after deployment, or **verification_only** to run the same check without redeploying. It creates a new DJ at a unique Resend simulator address, checks the 24-hour and seven-day timestamps, opens a 48-hour event, submits a guest request and tests password reset. It advances just this test account's first email so a real scheduled invocation can send to the simulator. The check allows time for new cron triggers to propagate, deletes the synthetic account through the app API and verifies session revocation. Provider acceptance does not establish delivery to a particular inbox.
 
 ## Verification
+- The universal iOS 17+ app uses native iPad sizing in all four orientations. On a wide iPad window the event/queue lists stay readable, while compact multitasking windows use the original phone layout. The QR preview scales up without changing its contents.
+- `bash ios/test-simulators.sh` runs XCTest against installed iPhone and iPad simulators on a Mac runner. Keep both passing before shipping a universal build. The iPad-only test captures portrait, landscape, compact-window, large-text paused-queue, QR, settings, export, creation, and sign-in layouts. On an actual iPad, additionally check rotation, multitasking, sharing and saving a PDF in Files.
 
 - `npm test` tests the Worker against an isolated local D1 instance. It covers simultaneous same-name events, account isolation, rejection of web addresses, handling of old requests, idempotent retries, duplicate counts, distinct versions, rate limits and capacity, reversible pause/resume, all cutoff durations, cleanup using a test clock, and alert preferences and delivery rules with a mock APNs response.
 - With local D1 and the Worker running, `CHROMIUM_BIN=/path/to/chromium npm run test:browser` exercises draft QR access, tab returns, opening, saving after a lost response, typed entry, and closing in a 320px viewport at 125% text. It also checks the header at 150%.

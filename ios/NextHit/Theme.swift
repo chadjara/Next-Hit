@@ -256,11 +256,42 @@ extension Date {
     }
 }
 
+// Keep content at an easy-to-scan width on iPad, including resizable windows.
+// Compact-width windows retain the original iPhone layout.
+enum BoothLayout {
+    static func eventWidth(_ widthClass: UserInterfaceSizeClass?) -> CGFloat {
+        widthClass == .regular ? 760 : 540
+    }
+
+    static func queueWidth(_ widthClass: UserInterfaceSizeClass?) -> CGFloat {
+        widthClass == .regular ? 820 : .infinity
+    }
+
+    static func qrWidth(_ widthClass: UserInterfaceSizeClass?) -> CGFloat {
+        widthClass == .regular ? 360 : 280
+    }
+
+    static func sharingWidth(_ widthClass: UserInterfaceSizeClass?) -> CGFloat {
+        widthClass == .regular ? 580 : 420
+    }
+}
+
+private struct BoothReadableList: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: BoothLayout.queueWidth(widthClass))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Booth.background.ignoresSafeArea())
+    }
+}
+
 extension View {
     func boothList() -> some View {
         listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Booth.background.ignoresSafeArea())
+            .modifier(BoothReadableList())
             .preferredColorScheme(.dark)
     }
 

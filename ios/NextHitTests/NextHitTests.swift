@@ -124,6 +124,68 @@ import UIKit
 import PDFKit
 
 final class NextHitScreenTests: XCTestCase {
+    @MainActor
+    func testUniversalDeviceMetadataAndAdaptiveWidths() throws {
+        let families = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [Int])
+        XCTAssertEqual(Set(families), Set([1, 2]))
+        let orientations = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations~ipad") as? [String])
+        XCTAssertEqual(Set(orientations), Set([
+            "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+            "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"
+        ]))
+        XCTAssertEqual(BoothLayout.eventWidth(.compact), 540)
+        XCTAssertEqual(BoothLayout.eventWidth(.regular), 760)
+        XCTAssertEqual(BoothLayout.queueWidth(.compact), CGFloat.infinity)
+        XCTAssertEqual(BoothLayout.queueWidth(.regular), 820)
+        XCTAssertEqual(BoothLayout.qrWidth(.compact), 280)
+        XCTAssertEqual(BoothLayout.qrWidth(.regular), 360)
+    }
+
+    // Run on a real iPad simulator, not just a phone resized in a screenshot.
+    @MainActor
+    func testIPadPortraitLandscapeAndCompactWindow() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("iPad-specific screen test; run on an iPad simulator.")
+        }
+        let now = Date()
+        let guestURL = try XCTUnwrap(URL(string: "https://example.test/r/0123456789abcdef0123456789abcdef"))
+        let live = EventSummary(id: "live", name: "Reception · Main Room", duration: 240, state: .open,
+                                closesAt: now.addingTimeInterval(3600), guestURL: guestURL, alerts: nil, requestCount: 2)
+        let paused = EventSummary(id: "paused", name: "Paused event", duration: 48, state: .closed,
+                                  closesAt: now.addingTimeInterval(3600), guestURL: guestURL, alerts: nil, requestCount: 2)
+        let song = Song(id: "track", title: "Sample guest request", artist: "Sample artist", count: 2,
+                        status: .pending, firstSequence: 1, lastSequence: 2)
+        var contents = QueueContents()
+        contents.receive([song])
+        let app = AppState()
+        for (name, viewport, widthClass) in [
+            ("portrait", CGSize(width: 820, height: 1180), UserInterfaceSizeClass.regular),
+            ("landscape", CGSize(width: 1180, height: 820), UserInterfaceSizeClass.regular),
+            ("compact-window", CGSize(width: 390, height: 820), UserInterfaceSizeClass.compact)
+        ] {
+            try await capture("ipad-events-\(name)", NavigationStack {
+                EventListContent(events: [live, paused], onCreate: {})
+            }, viewport: viewport, widthClass: widthClass)
+            try await capture("ipad-queue-\(name)", NavigationStack {
+                QueueContent(event: live, contents: contents, lastUpdate: now)
+            }, viewport: viewport, widthClass: widthClass)
+            try await capture("ipad-paused-\(name)", NavigationStack {
+                QueueContent(event: paused, contents: contents, lastUpdate: now)
+            }, size: .xxxLarge, viewport: viewport, widthClass: widthClass)
+            try await capture("ipad-guest-qr-\(name)", GuestShareView(event: live),
+                              viewport: viewport, widthClass: widthClass)
+        }
+        try await capture("ipad-settings", NotificationSettings(app: app, events: [live, paused]),
+                          viewport: CGSize(width: 820, height: 1180), widthClass: .regular)
+        try await capture("ipad-export", ExportSongsView(app: app, events: [live, paused]),
+                          viewport: CGSize(width: 820, height: 1180), widthClass: .regular)
+        try await capture("ipad-create", CreateEventView(app: app, onCreated: { _ in }),
+                          viewport: CGSize(width: 1180, height: 820), widthClass: .regular)
+        try await capture("ipad-sign-in", SignInScreen(app: app),
+                          viewport: CGSize(width: 1180, height: 820), widthClass: .regular)
+    }
+
+
     func testDismissalOnlyAppliesToCurrentDJAndVerificationWindow() throws {
         let name = UUID().uuidString
         let store = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -287,9 +349,10 @@ final class NextHitScreenTests: XCTestCase {
     }
 
     @MainActor
-    private func capture<Content: View>(_ name: String, _ content: Content, size: DynamicTypeSize = .large) async throws {
+    private func capture<Content: View>(_ name: String, _ content: Content, size: DynamicTypeSize = .large,
+                                        viewport: CGSize? = nil, widthClass: UserInterfaceSizeClass = .compact) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
-            throw XCTSkip("Screenshots require an iPhone window scene.")
+            throw XCTSkip("Screenshots require an iOS window scene.")
         }
         let window = UIWindow(windowScene: scene)
         let parent = UIViewController()
@@ -298,22 +361,26 @@ final class NextHitScreenTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true }
 
-        // Size the child independently of the particular phone installed on the CI runner.
+        // Size the child independently of the particular simulator and model a
+        // regular-width iPad or a compact multitasking window as appropriate.
+        let dimensions = viewport ?? CGSize(width: 375, height: size == .large ? 812 : 667)
         let host = UIHostingController(rootView: content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Booth.background)
             .foregroundStyle(Booth.ink)
             .tint(Booth.accent)
-            .environment(\.dynamicTypeSize, size))
+            .environment(\.dynamicTypeSize, size)
+            .environment(\.horizontalSizeClass, widthClass))
         host.safeAreaRegions = []
         parent.addChild(host)
         parent.view.addSubview(host.view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: size == .large ? 812 : 667)
+        host.view.frame = CGRect(origin: .zero, size: dimensions)
         host.didMove(toParent: parent)
         host.view.layoutIfNeeded()
         // Allow SwiftUI's initial tasks (including the QR renderer) to run before capturing.
         try await Task.sleep(for: .milliseconds(400))
         let bounds = host.view.bounds
+        XCTAssertEqual(bounds.size, dimensions)
         let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in
             _ = host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
         }

@@ -23,6 +23,7 @@ struct NextHitApp: App {
                         Button("Try Again") { Task { await app.restore() } }
                             .buttonStyle(BoothButtonStyle(prominent: true))
                     }
+                    .frame(maxWidth: 440)
                     .padding(24)
                 } else if app.profile != nil {
                     NavigationStack(path: $app.path) {
