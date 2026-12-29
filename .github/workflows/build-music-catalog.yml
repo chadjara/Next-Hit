@@ -41,7 +41,7 @@ jobs:
           cd "$RUNNER_TEMP/catalog-work"
           url='https://data.metabrainz.org/pub/musicbrainz/canonical_data/musicbrainz-canonical-dump-20261217-080002/musicbrainz-canonical-dump-20261217-080002.tar.zst'
           for attempt in 1 2 3; do
-            if curl --fail --location --continue-at - --max-time 1500 --output canonical.tar.zst "$url"; then break; fi
+            if curl --silent --show-error --fail --location --continue-at - --max-time 1500 --output canonical.tar.zst "$url"; then break; fi
             sleep 30
           done
           printf '%s  canonical.tar.zst\n' '1f303a2afc2527dda97bed8081c900182265d46d829f52baa905d8df42b48dd9' | sha256sum -c -
@@ -59,13 +59,13 @@ jobs:
           print("Recordings:", db.execute("SELECT count(*) FROM recordings").fetchone()[0])
           PY
           zstd -T2 -8 "$work/Next-Hit-Music-Catalog.sqlite" -o "$work/catalog.sqlite.zst"
-          test "$(stat -c%s "$work/catalog.sqlite.zst")" -le 67108864
+          test "$(stat -c%s "$work/catalog.sqlite.zst")" -le 134217728
           mkdir -p "$work/backup"
           split -b 12582912 -d -a 2 "$work/catalog.sqlite.zst" "$work/backup/catalog-part-"
           (cd "$work"; sha256sum catalog.sqlite.zst) > "$work/backup/catalog.sqlite.zst.sha256"
           cp catalog/README.md "$work/backup/README.md"
           ls -lh "$work/backup"
-          for n in 01 02 03 04 05; do if [[ -f "$work/backup/catalog-part-$n" ]]; then echo "part$n=true" >> "$GITHUB_OUTPUT"; fi; done
+          for n in 01 02 03 04 05 06 07 08 09 10; do if [[ -f "$work/backup/catalog-part-$n" ]]; then echo "part$n=true" >> "$GITHUB_OUTPUT"; fi; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: catalog-snapshot-00
@@ -108,6 +108,41 @@ jobs:
         with:
           name: catalog-snapshot-05
           path: ${{ runner.temp }}/catalog-work/backup/catalog-part-05
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part06 == 'true'
+        with:
+          name: catalog-snapshot-06
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-06
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part07 == 'true'
+        with:
+          name: catalog-snapshot-07
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-07
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part08 == 'true'
+        with:
+          name: catalog-snapshot-08
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-08
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part09 == 'true'
+        with:
+          name: catalog-snapshot-09
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-09
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.backup.outputs.part10 == 'true'
+        with:
+          name: catalog-snapshot-10
+          path: ${{ runner.temp }}/catalog-work/backup/catalog-part-10
           retention-days: 7
           compression-level: 0
       - name: Build real search assets and confirm free-tier budget
