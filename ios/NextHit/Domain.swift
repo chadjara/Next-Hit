@@ -21,7 +21,7 @@ enum EventPhase: String, Codable {
         switch self {
         case .draft: "Draft"
         case .open: "Requests open"
-        case .closed: "Requests closed"
+        case .closed: "Requests paused"
         }
     }
 }

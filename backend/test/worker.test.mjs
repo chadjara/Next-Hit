@@ -322,7 +322,7 @@ test("one connection cannot fill an event, and skipping a song makes room", asyn
   assert.equal((await guest(code, { title: "Past the limit" }, "203.0.113.211")).body.code, "capacity");
 });
 
-test("rate limits atomically, enforces capacity, and retains early-closed queues", async () => {
+test("rate limits atomically, enforces capacity, and retains paused queues", async () => {
   const created = (await dj("events", "POST", { name: "Capacity" })).body;
   await dj(eventAction(created, "open"), "POST");
   const code = codeFor(created);
@@ -338,9 +338,58 @@ test("rate limits atomically, enforces capacity, and retains early-closed queues
   assert.equal((await guest(code, { title: "Limit" }, "203.0.113.94")).body.code, "capacity");
   const end = (await dj(eventAction(created, "close"), "POST")).body;
   assert.equal(end.state, "closed");
-  assert.equal((await guest(code, { title: "Too late" })).status, 410);
+  assert.equal((await guest(code, { title: "Too late" })).status, 409);
   assert.equal((await dj(eventAction(created, "queue"), "GET")).body.songs.length, 18);
   assert.equal((await dj(eventAction(created, "open"), "POST")).status, 409);
+});
+
+test("pause and explicit resume preserve QR, queue, capacity, ownership and original expiry", async () => {
+  const anchor = now;
+  const draft = (await dj("events", "POST", { name: "Pause pilot", duration: 240 })).body;
+  const code = codeFor(draft);
+  const action = name => eventAction(draft, name);
+  const submit = (title, id, ip) => guest(code, { title, submissionId: id }, ip);
+  const firstID = crypto.randomUUID();
+  try {
+    assert.equal((await dj(action("resume"), "POST")).status, 409);
+    assert.equal((await dj(action("resume"), "POST", undefined, b)).status, 404);
+    const opened = (await dj(action("open"), "POST")).body;
+    const cutoff = opened.closesAt;
+    assert.equal(cutoff, new Date(anchor + 240 * hr).toISOString());
+    assert.equal((await submit("Before pause", firstID, "198.51.100.101")).status, 201);
+
+    const paused = (await dj(action("close"), "POST")).body;
+    assert.equal(paused.state, "closed"); // Old app decoders keep working.
+    assert.equal(paused.guestURL, opened.guestURL);
+    assert.equal(paused.closesAt, cutoff);
+    assert.deepEqual((await guest(code)).body, { name: "Pause pilot", state: "paused" });
+    assert.equal((await submit("While paused", crypto.randomUUID(), "198.51.100.102")).body.code, "paused");
+    assert.equal((await submit("Before pause", firstID, "198.51.100.101")).body.code, "paused");
+    assert.equal((await dj(action("resume"), "POST", undefined, b)).status, 404);
+    assert.equal((await call("/api/dj/" + action("resume"), { method: "POST" })).status, 401);
+    assert.equal((await dj(action("open"), "POST")).status, 409); // stale old-client open retry
+    assert.equal((await dj(action("queue"), "GET")).body.songs.length, 1);
+
+    now = anchor + 24 * hr;
+    const resumed = (await dj(action("resume"), "POST")).body;
+    assert.equal(resumed.state, "open");
+    assert.equal(resumed.guestURL, opened.guestURL);
+    assert.equal(resumed.closesAt, cutoff);
+    assert.equal((await dj(action("resume"), "POST")).body.closesAt, cutoff);
+    assert.equal((await guest(code)).body.state, "open");
+    assert.equal((await submit("Before pause", firstID, "198.51.100.101")).status, 201);
+    assert.equal((await submit("After resume", crypto.randomUUID(), "198.51.100.103")).status, 201);
+    assert.equal((await dj(action("queue"), "GET")).body.event.requestCount, 2);
+    assert.equal((await dj(action("close"), "POST")).body.state, "closed");
+
+    now = anchor + 240 * hr;
+    assert.equal((await dj(action("resume"), "POST")).status, 404);
+    assert.deepEqual((await guest(code)).body, { name: null, state: "closed" });
+    assert.equal((await submit("Expired", crypto.randomUUID(), "198.51.100.104")).status, 410);
+  } finally {
+    now = anchor;
+    await db.prepare("DELETE FROM events WHERE id=?").bind(draft.id).run();
+  }
 });
 
 test("long draft starts its timer only when opened, rejects unsupported windows and preserves legacy rows", async () => {

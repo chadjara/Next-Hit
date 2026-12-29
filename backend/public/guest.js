@@ -46,6 +46,11 @@ function showClosed(state, focus = false) {
     show("Requests aren’t open yet", "You’re in the right place. Once the DJ opens requests, tap Check again to send a song.", {
       icon: "clock", retry: true, focus
     });
+  } else if (state === "paused") {
+    retry.querySelector("span").textContent = "Check again";
+    show("Requests are paused", "The DJ has temporarily paused requests. Tap Check again when requests resume. You can use the same link.", {
+      icon: "clock", retry: true, focus
+    });
   } else {
     show("Requests are closed", "This event is no longer accepting song requests.", { icon: "lock", focus });
   }
@@ -131,7 +136,7 @@ form.addEventListener("submit", async event => {
       const credit = result.artist ? " by " + result.artist : "";
       const song = name ? "“" + name + "”" + credit : "Your song";
       show("Request sent", song + " is in the DJ’s queue.", { icon: "tick", another: true, focus: true });
-    } else if (result.code === "draft" || result.code === "closed") {
+    } else if (result.code === "draft" || result.code === "paused" || result.code === "closed") {
       showClosed(result.code, true);
     } else {
       showError(result.message ?? "Couldn’t send your request. Try again.");

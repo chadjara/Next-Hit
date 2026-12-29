@@ -158,7 +158,7 @@ struct EventStatus: View {
             if phase == .open {
                 Circle().fill(color).frame(width: 7, height: 7)
             } else {
-                Image(systemName: phase == .draft ? "clock" : "lock.fill")
+                Image(systemName: phase == .draft ? "clock" : "pause.fill")
                     .accessibilityHidden(true)
             }
             Text(phase.label)

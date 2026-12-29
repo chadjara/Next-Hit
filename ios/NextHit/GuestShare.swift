@@ -86,7 +86,7 @@ struct GuestShareView: View {
         case .open:
             "Scan to request a song."
         case .closed:
-            "Guests who scan this code will see that requests are closed."
+            "Requests are paused. Resume them from the queue to use this same QR code."
         }
     }
 

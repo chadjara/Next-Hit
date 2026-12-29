@@ -21,7 +21,7 @@ async function api(path, method, body, token) {
   return result;
 }
 
-test("small iPhone guest flow accepts song text and preserves draft, retry and closure states", async () => {
+test("small iPhone guest flow accepts song text and preserves draft, retry and pause/resume states", async () => {
   assert.ok(browserPath, "Set CHROMIUM_BIN to an installed Chromium executable.");
   const { token } = await api("sign-in", "POST", { email, accessKey: invitation() });
   const draft = await api("events", "POST", { name: "Harper & Miles", duration: 240 }, token);
@@ -121,7 +121,19 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and c
     await api(`events/${draft.id}/close`, "POST", undefined, token);
     await title.fill("Around the World");
     await send.click();
-    await page.getByRole("heading", { name: "Requests are closed" }).waitFor();
+    await page.getByRole("heading", { name: "Requests are paused" }).waitFor();
+    const retry = page.getByRole("button", { name: "Check again" });
+    await retry.click();
+    await page.getByRole("heading", { name: "Requests are paused" }).waitFor();
+    const resumed = await api(`events/${draft.id}/resume`, "POST", undefined, token);
+    assert.equal(resumed.guestURL, draft.guestURL);
+    assert.equal(resumed.closesAt, queue.event.closesAt);
+    await retry.click();
+    await page.getByRole("heading", { name: "Request a song" }).waitFor();
+    assert.equal(await title.inputValue(), "Around the World");
+    await send.click();
+    await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    assert.equal((await api(`events/${draft.id}/queue`, "GET", undefined, token)).event.requestCount, 3);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

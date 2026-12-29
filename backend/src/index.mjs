@@ -102,11 +102,12 @@ async function djAPI(store, request, route) {
     throw wrongMethod("GET, POST");
   }
 
-  const [, eventID, action, songID] = /^events\/([^/]+)\/(queue|open|close|alerts|songs)(?:\/([^/]+))?$/.exec(route) ?? [];
+  const [, eventID, action, songID] = /^events\/([^/]+)\/(queue|open|close|resume|alerts|songs)(?:\/([^/]+))?$/.exec(route) ?? [];
   if (!eventID || !uuid.test(eventID) || Boolean(songID) !== (action === "songs")) throw notFound();
   if (action === "queue" && method === "GET") return json(await store.queue(dj, eventID));
   if (action === "open" && method === "POST") return json(await store.open(dj, eventID));
   if (action === "close" && method === "POST") return json(await store.close(dj, eventID));
+  if (action === "resume" && method === "POST") return json(await store.resume(dj, eventID));
   if (action === "alerts" && method === "PATCH") return json(await store.override(dj, eventID, (await input(request)).alerts));
   if (action === "songs" && method === "PATCH" && uuid.test(songID)) {
     const { status } = await input(request);

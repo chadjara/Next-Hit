@@ -22,6 +22,7 @@ const unauthorized = () => new APIError(401, "unauthorized", "Sign in to continu
 export const missing = () => new APIError(404, "not_found", "This event is unavailable.");
 const closed = {
   draft: "Requests aren’t open yet.",
+  paused: "The DJ has temporarily paused requests. Check again later.",
   closed: "Requests are closed."
 };
 export const eventState = (event, now) => {
@@ -29,7 +30,11 @@ export const eventState = (event, now) => {
   if (event.expires_at == null) return "draft";
   return event.closed_at != null || event.expires_at <= now ? "closed" : "open";
 };
-const guestInfo = (event, now) => ({ name: event && (event.expires_at == null ? event.created_at > now - draftLifetime : event.expires_at > now) ? event.name : null, state: eventState(event, now) });
+// Keep the DJ wire value "closed" for compatibility with installed builds.
+// For guests, distinguish reversible pauses from permanently expired invitations.
+const guestState = (event, now) => event?.closed_at != null && event.expires_at > now
+  ? "paused" : eventState(event, now);
+const guestInfo = (event, now) => ({ name: event && (event.expires_at == null ? event.created_at > now - draftLifetime : event.expires_at > now) ? event.name : null, state: guestState(event, now) });
 
 function rate(message, seconds) {
   return new APIError(429, "rate_limited", message, { "Retry-After": String(seconds) });
@@ -242,7 +247,7 @@ export class Store {
     `, now, eventID, dj.id, now, now-draftLifetime).first();
     if (!row) {
       const event = await this.ownerEvent(dj, eventID);
-      if (event.closed_at != null) throw new APIError(409, "event_closed", "Requests have already closed.");
+      if (event.closed_at != null) throw new APIError(409, "event_closed", "Requests are paused. Use Resume Requests to reopen this event.");
       throw missing();
     }
     return asEvent(row, this.origin, this.now);
@@ -255,7 +260,27 @@ export class Store {
     `, this.now, eventID, dj.id, this.now).first();
     if (!row) {
       await this.ownerEvent(dj, eventID);
-      throw new APIError(409, "event_not_open", "Open requests before closing the event.");
+      throw new APIError(409, "event_not_open", "Open requests before pausing the event.");
+    }
+    return asEvent(row, this.origin, this.now);
+  }
+
+  // Explicit resume cannot start a draft, renew a cutoff or reopen an expired
+  // event. The owner and still-valid session/account are checked in the write.
+  async resume(dj, eventID) {
+    const now = this.now;
+    const row = await this.query(`
+      UPDATE events SET closed_at = NULL
+      WHERE id = ?1 AND dj_id = ?2 AND expires_at > ?3
+        AND EXISTS (SELECT 1 FROM djs d JOIN sessions s ON s.dj_id = d.id
+          WHERE d.id = events.dj_id AND s.id = ?4
+            AND s.expires_at > ?3 AND ${accountDeadline} > ?3)
+      RETURNING *
+    `, eventID, dj.id, now, dj.session_id).first();
+    if (!row) {
+      const event = await this.ownerEvent(dj, eventID);
+      if (event.expires_at == null) throw new APIError(409, "event_not_open", "Open requests before resuming the event.");
+      throw missing();
     }
     return asEvent(row, this.origin, this.now);
   }
@@ -321,8 +346,8 @@ export class Store {
     ).first();
     if (result) return { saved: true, eventID: result.event_id, title: fields.title, artist: fields.artist };
     const event = await this.guestEvent(code, fields.submissionId);
-    const state = eventState(event, this.now);
-    if (state !== "open") throw new APIError(state === "draft" ? 409 : 410, state, closed[state]);
+    const state = guestState(event, this.now);
+    if (state !== "open") throw new APIError(state === "closed" ? 410 : 409, state, closed[state]);
     if (event.replay) return { saved: true, eventID: null, ...songText(event) };
     const used = await this.query(`SELECT ${keptRequests} AS kept,
       (SELECT COUNT(*) FROM requests r WHERE r.event_id = e.id AND r.site_hash = ?) AS network

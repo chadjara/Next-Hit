@@ -14,6 +14,12 @@ final class NextHitTests: XCTestCase {
         XCTAssertEqual(event.durationLabel, "10 days")
     }
 
+    func testPausedStateRemainsCompatibleWithEarlierBuilds() throws {
+        let state = try JSONDecoder().decode(EventPhase.self, from: Data(#""closed""#.utf8))
+        XCTAssertEqual(state, .closed)
+        XCTAssertEqual(state.label, "Requests paused")
+    }
+
     func testReorderAcrossStatesAndReconcileAfterRefresh() {
         let ids = ["live", "draft", "closed"]
         let moved = EventOrder.moved(ids, from: 2, to: 0)
@@ -273,6 +279,9 @@ final class NextHitScreenTests: XCTestCase {
             try await capture("share", GuestShareView(event: live), size: size)
             try await capture("queue", NavigationStack {
                 QueueContent(event: live, contents: contents, lastUpdate: updated)
+            }, size: size)
+            try await capture("paused-queue", NavigationStack {
+                QueueContent(event: closed, contents: contents, lastUpdate: updated)
             }, size: size)
         }
     }

@@ -8,7 +8,7 @@ struct QueueScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var appeared = false
     @State private var sheet: Panel?
-    @State private var confirmingClose = false
+    @State private var confirmingPause = false
     @State private var confirmingOpen = false
     @State private var openAfterSharing = false
     @State private var pushRevision = 0
@@ -52,7 +52,7 @@ struct QueueScreen: View {
                                  model.markRead(song.id)
                                  sheet = .song(song.id)
                              }, onMark: mark, onAlerts: { sheet = .alerts },
-                             onClose: { confirmingClose = true })
+                             onPause: { confirmingPause = true }, onResume: resume)
             } else if model.stale {
                 VStack(spacing: 18) {
                     Image(systemName: "wifi.exclamationmark").font(.largeTitle)
@@ -104,15 +104,15 @@ struct QueueScreen: View {
         } message: {
             if let event = model.event { Text("Guests can send songs for \(event.durationLabel) from now.") }
         }
-        .confirmationDialog("Close requests early?", isPresented: $confirmingClose, titleVisibility: .visible) {
-            Button("Close Requests", role: .destructive) {
+        .confirmationDialog("Pause requests?", isPresented: $confirmingPause, titleVisibility: .visible) {
+            Button("Pause Requests") {
                 Task { await model.mutate(using: app) { api, token in
                     try await api.setOpen(token: token, eventID: model.eventID, open: false)
                 } }
             }
         } message: {
             if let cutoff = model.event?.closesAt {
-                Text("Guests won’t be able to send more songs. You can’t reopen requests, but you can manage the queue until \(cutoff.cutoffLabel).")
+                Text("Guests can’t send songs while paused. Resume any time before \(cutoff.cutoffLabel). The QR code and expiration stay the same.")
             }
         }
         .sheet(item: $sheet, onDismiss: {
@@ -136,6 +136,14 @@ struct QueueScreen: View {
                         mark(song, status: status)
                     }
                 }
+            }
+        }
+    }
+
+    private func resume() {
+        Task {
+            await model.mutate(using: app) { api, token in
+                try await api.resume(token: token, eventID: model.eventID)
             }
         }
     }
@@ -231,7 +239,8 @@ struct QueueContent: View {
     var onSong: (Song) -> Void = { _ in }
     var onMark: (Song, SongStatus) -> Void = { _, _ in }
     var onAlerts: () -> Void = {}
-    var onClose: () -> Void = {}
+    var onPause: () -> Void = {}
+    var onResume: () -> Void = {}
     @State private var filter = QueueFilter.all
     @Environment(\.dynamicTypeSize) private var size
 
@@ -270,9 +279,10 @@ struct QueueContent: View {
                     Button("Guest Link & QR", systemImage: "qrcode") { onShare() }
                     if event.state == .open {
                         Divider()
-                        Button("Close Requests", systemImage: "lock", role: .destructive) {
-                            onClose()
-                        }
+                        Button("Pause Requests", systemImage: "pause") { onPause() }
+                    } else if event.state == .closed {
+                        Divider()
+                        Button("Resume Requests", systemImage: "play") { onResume() }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -331,6 +341,18 @@ struct QueueContent: View {
                 }
                     .font(Booth.type(14, relativeTo: .subheadline).monospacedDigit())
                     .foregroundStyle(Booth.muted)
+                if event.state == .closed {
+                    BoothMessage(text: "Requests are paused. The timer continues and your guests can use the same QR when you resume.")
+                    Button(action: onResume) {
+                        Label("Resume Requests", systemImage: "play.fill")
+                    }
+                    .buttonStyle(BoothButtonStyle(prominent: true))
+                } else {
+                    Button(action: onPause) {
+                        Label("Pause Requests", systemImage: "pause.fill")
+                    }
+                    .buttonStyle(BoothButtonStyle())
+                }
             }
         }
         .disabled(saving)
