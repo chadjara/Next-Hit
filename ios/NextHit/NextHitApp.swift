@@ -40,7 +40,7 @@ struct NextHitApp: App {
             .background(Booth.background.ignoresSafeArea())
             .foregroundStyle(Booth.ink)
             .tint(Booth.accent)
-            .preferredColorScheme(.dark)
+            .modifier(AppearancePreference())
             .task { await app.restore() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -195,6 +195,8 @@ struct SignInScreen: View {
                     }
                     .disabled(busy)
                 }
+                AppearancePicker()
+                    .padding(.top, 4)
             }
             .sheet(item: $action) { action in
                 AccountSheet(app: app, action: action, email: email)
@@ -284,6 +286,7 @@ private struct AppleAccountButton: View {
     }
 
     @Binding var error: String?
+    @Environment(\.colorScheme) private var colorScheme
     let onCode: (String) -> Void
 
     var body: some View {
@@ -302,7 +305,7 @@ private struct AppleAccountButton: View {
                 return
             } catch { self.error = error.localizedDescription }
         }
-        .signInWithAppleButtonStyle(.white)
+        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
         .frame(height: 54)
         .clipShape(RoundedRectangle(cornerRadius: 15))
     }

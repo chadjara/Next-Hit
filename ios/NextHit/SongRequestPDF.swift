@@ -12,8 +12,10 @@ enum SongRequestPDF {
     private static let titleX: CGFloat = 84
     private static let statusX: CGFloat = 420
     private static let requestsX: CGFloat = 534
-    private static let ink = UIColor(Booth.background)
-    private static let secondary = UIColor(Booth.line)
+    // The printed report is always dark ink on white paper, independent of UI appearance.
+    private static let ink = UIColor(red: 17.0/255, green: 14.0/255, blue: 32.0/255, alpha: 1)
+    private static let secondary = UIColor(red: 68.0/255, green: 54.0/255, blue: 101.0/255, alpha: 1)
+    private static let bandColor = UIColor(red: 183.0/255, green: 152.0/255, blue: 255.0/255, alpha: 0.17)
     private static let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
 
     static func render(queues: [QueueSnapshot], includeStatus: Bool, generatedAt: Date = Date()) -> Data {
@@ -134,7 +136,7 @@ enum SongRequestPDF {
                          options: options, context: nil)
             guard !empty else { return }
             let band = CGRect(x: margin, y: y + height - 26, width: width, height: 26)
-            UIColor(Booth.violet).withAlphaComponent(0.17).setFill()
+            bandColor.setFill()
             UIBezierPath(roundedRect: band, cornerRadius: 5).fill()
             let font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
             label("#", font: font, x: numberX, y: band.midY, alignment: .center)

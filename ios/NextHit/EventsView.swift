@@ -560,6 +560,9 @@ struct NotificationSettings: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Appearance") {
+                    AppearancePicker().boothRow()
+                }
                 Section("Song requests") {
                     Button { showExport = true } label: {
                         HStack {

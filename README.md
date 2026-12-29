@@ -16,6 +16,10 @@ DJs can delete their own accounts in **Settings → Delete Account** after reaut
 - For optional Sign in with Apple, configure the primary App ID `com.cjaratech.nexthit`, enable the capability and add `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` as encrypted Worker secrets. Use a dedicated Sign in with Apple key. The deploy script reads `APPLE_TEAM_ID` from the iOS provisioning profile. Test on a device with `NEXT_HIT_APPLE=YES` and the Apple entitlement before enabling the option for distribution. The signing script checks the matching profile only when the feature is enabled.
 - Keep local keys in ignored `backend/.dev.vars`. Automated tests simulate Resend and Apple's token, keys and revocation endpoints.
 
+## Appearance
+
+Use **Appearance** on the sign-in screen or in Settings to select **System**, **Light**, or **Dark**. System follows the device setting by default. Your preference is stored on this device, applies to the native iPhone and iPad app, and does not change the guest link, the request queue, or printed PDFs. The guest website keeps its independent branded dark appearance.
+
 ## Running an event
 
 - Sign in with your DJ email and password. Existing access keys still work in the Password field.

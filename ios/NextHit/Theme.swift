@@ -1,18 +1,101 @@
 import SwiftUI
 import UIKit
 
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let storageKey = "nextHit.appearance"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+// Keep the setting device-local and use the system's resolved appearance for
+// all custom views, including native sheets, menus, and text input controls.
+struct AppearancePreference: ViewModifier {
+    @AppStorage(AppearanceMode.storageKey) private var mode = AppearanceMode.system
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(mode.colorScheme)
+    }
+}
+
+struct AppearancePicker: View {
+    @AppStorage(AppearanceMode.storageKey) private var mode = AppearanceMode.system
+
+    var body: some View {
+        Menu {
+            Picker("Appearance", selection: $mode) {
+                ForEach(AppearanceMode.allCases) { option in
+                    Label(option.title, systemImage: option.icon).tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: mode.icon).frame(width: 24)
+                Text("Appearance").font(Booth.type(17))
+                Spacer(minLength: 8)
+                Text(mode.title)
+                    .font(Booth.type(15, relativeTo: .subheadline))
+                    .foregroundStyle(Booth.muted)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Booth.ink)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Appearance")
+        .accessibilityValue(mode.title)
+        .buttonStyle(BoothTapStyle())
+    }
+}
+
 enum Booth {
-    static let background = Color(rgb: 0x110e20)
-    static let field = Color(rgb: 0x211B36)
-    static let raised = Color(rgb: 0x392B59)
-    static let line = Color(rgb: 0x443665)
-    static let border = Color(rgb: 0x79689B)
-    static let ink = Color(rgb: 0xF8F5FF)
-    static let muted = Color(rgb: 0xC8BFDF)
-    static let accent = Color(rgb: 0x52F5CF)
-    static let violet = Color(rgb: 0xB798FF)
-    static let accentInk = Color(rgb: 0x0B2425)
-    static let error = Color(rgb: 0xFFB4BC)
+    // Dynamic UIColor resolves with the effective SwiftUI/UIKit appearance.
+    // Light colors retain Next Hit's lavender/teal branding, with dark ink.
+    static let background = adaptive(light: 0xF8F6FB, dark: 0x110E20)
+    static let field = adaptive(light: 0xFFFFFF, dark: 0x211B36)
+    static let raised = adaptive(light: 0xECE7F4, dark: 0x392B59)
+    static let line = adaptive(light: 0xD6CCE5, dark: 0x443665)
+    static let border = adaptive(light: 0x81718F, dark: 0x79689B)
+    static let ink = adaptive(light: 0x211A30, dark: 0xF8F5FF)
+    static let muted = adaptive(light: 0x5C526D, dark: 0xC8BFDF)
+    static let accent = adaptive(light: 0x006B58, dark: 0x52F5CF)
+    static let violet = adaptive(light: 0x6235A4, dark: 0xB798FF)
+    static let accentInk = adaptive(light: 0xFFFFFF, dark: 0x0B2425)
+    static let error = adaptive(light: 0xA52B3E, dark: 0xFFB4BC)
+    static let disabledFill = adaptive(light: 0xDEE8E4, dark: 0x20383E)
+    static let recordGroove = adaptive(light: 0xD9CDE9, dark: 0x17162B)
+
+    private static func adaptive(light: Int, dark: Int) -> Color {
+        Color(uiColor: UIColor { trait in
+            let rgb = trait.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16 & 255) / 255,
+                           green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
 
     static func type(_ size: CGFloat, relativeTo style: Font.TextStyle = .body, strong: Bool = false) -> Font {
         let families = strong
@@ -22,12 +105,6 @@ enum Booth {
             return .custom(name, size: size, relativeTo: style)
         }
         return .system(style).weight(strong ? .semibold : .regular)
-    }
-}
-
-private extension Color {
-    init(rgb: Int) {
-        self.init(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
     }
 }
 
@@ -75,7 +152,7 @@ struct BoothButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 12 : 15, style: .continuous)
-        let primaryFill = enabled ? Booth.accent : Color(rgb: 0x20383E)
+        let primaryFill = enabled ? Booth.accent : Booth.disabledFill
         configuration.label
             .font(Booth.type(compact ? 14 : 16, relativeTo: compact ? .subheadline : .body, strong: true))
             .foregroundStyle(enabled ? (prominent ? Booth.accentInk : Booth.ink) : Booth.muted)
@@ -86,7 +163,7 @@ struct BoothButtonStyle: ButtonStyle {
             .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 44 : 54)
             .background(prominent ? primaryFill : Booth.field, in: shape)
             .overlay {
-                if !prominent { shape.strokeBorder(Booth.line) }
+                if !prominent { shape.strokeBorder(Booth.border) }
             }
             .modifier(BoothPress(isPressed: configuration.isPressed, scale: compact ? 0.94 : 0.97))
             .contentShape(shape)
@@ -123,7 +200,7 @@ struct Vinyl: View {
                 Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
                                        width: radius * 2, height: radius * 2))
             }
-            context.fill(disc(r), with: .color(Color(rgb: 0x17162B)))
+            context.fill(disc(r), with: .color(Booth.recordGroove))
             context.stroke(disc(r - 0.75), with: .color(Booth.border), lineWidth: 1)
             let grooves = diameter < 80 ? 4 : 11
             for index in 0...grooves {
@@ -292,7 +369,6 @@ extension View {
         listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modifier(BoothReadableList())
-            .preferredColorScheme(.dark)
     }
 
     func boothRow() -> some View {
@@ -305,7 +381,7 @@ extension View {
             .background(Booth.background.ignoresSafeArea())
             .toolbarBackground(Booth.background, for: .navigationBar)
             .tint(Booth.accent)
-            .preferredColorScheme(.dark)
+            .modifier(AppearancePreference())
             .navigationBarTitleDisplayMode(.inline)
     }
 }

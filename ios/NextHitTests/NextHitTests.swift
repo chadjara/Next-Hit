@@ -141,6 +141,101 @@ final class NextHitScreenTests: XCTestCase {
         XCTAssertEqual(BoothLayout.qrWidth(.regular), 360)
     }
 
+    @MainActor
+    func testAppearanceChoicesAndReadableColors() throws {
+        XCTAssertEqual(AppearanceMode.allCases.map(\.title), ["System", "Light", "Dark"])
+        XCTAssertNil(AppearanceMode.system.colorScheme)
+        XCTAssertEqual(AppearanceMode.light.colorScheme, .light)
+        XCTAssertEqual(AppearanceMode.dark.colorScheme, .dark)
+
+        func luminance(_ color: Color, _ trait: UITraitCollection) throws -> CGFloat {
+            // Resolve the real semantic color in each UIKit appearance.
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            let resolved = UIColor(color).resolvedColor(with: trait)
+            XCTAssertTrue(resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+        func contrast(_ first: Color, _ second: Color, _ trait: UITraitCollection) throws -> CGFloat {
+            let a = try luminance(first, trait), b = try luminance(second, trait)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertGreaterThan(try luminance(Booth.background, light), 0.8)
+        XCTAssertLessThan(try luminance(Booth.background, dark), 0.02)
+        for style in [light, dark] {
+            for text in [Booth.ink, Booth.muted, Booth.accent, Booth.violet, Booth.error] {
+                for surface in [Booth.background, Booth.field, Booth.raised] {
+                    XCTAssertGreaterThanOrEqual(try contrast(text, surface, style), 4.5)
+                }
+            }
+            XCTAssertGreaterThanOrEqual(try contrast(Booth.accentInk, Booth.accent, style), 4.5)
+            XCTAssertGreaterThanOrEqual(try contrast(Booth.muted, Booth.disabledFill, style), 4.5)
+            XCTAssertGreaterThanOrEqual(try contrast(Booth.border, Booth.background, style), 3)
+            XCTAssertGreaterThanOrEqual(try contrast(Booth.border, Booth.field, style), 3)
+        }
+    }
+
+    // Capture the same live, paused, signed-out and settings screens in both
+    // appearances on the selected real iOS simulator family.
+    @MainActor
+    func testLightAndDarkScreensOnThisDevice() async throws {
+        let now = Date()
+        let url = try XCTUnwrap(URL(string: "https://example.test/r/0123456789abcdef0123456789abcdef"))
+        let live = EventSummary(id: "live", name: "Evening reception", duration: 240, state: .open,
+                                closesAt: now.addingTimeInterval(3600), guestURL: url, alerts: nil, requestCount: 1)
+        let paused = EventSummary(id: "paused", name: "Break", duration: 240, state: .closed,
+                                  closesAt: now.addingTimeInterval(3600), guestURL: url, alerts: nil, requestCount: 1)
+        var contents = QueueContents()
+        contents.receive([Song(id: "s", title: "Sample song", artist: "Sample artist", count: 1,
+                               status: .pending, firstSequence: 1, lastSequence: 1)])
+        let app = AppState()
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let family = pad ? "ipad" : "iphone"
+        let portrait = pad ? CGSize(width: 820, height: 1180) : CGSize(width: 375, height: 812)
+        let landscape = pad ? CGSize(width: 1180, height: 820) : CGSize(width: 812, height: 375)
+        let widthClass: UserInterfaceSizeClass = pad ? .regular : .compact
+        // Restore the saved setting even when a test fails. Drive the shared
+        // appearance preferences as a real user choice for presented views.
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: AppearanceMode.storageKey)
+        defer {
+            if let saved { defaults.set(saved, forKey: AppearanceMode.storageKey) }
+            else { defaults.removeObject(forKey: AppearanceMode.storageKey) }
+        }
+        for mode in [AppearanceMode.light, .dark] {
+            defaults.set(mode.rawValue, forKey: AppearanceMode.storageKey)
+            let style: UIUserInterfaceStyle = mode == .light ? .light : .dark
+            let prefix = "\(family)-\(mode.rawValue)"
+            try await capture("\(prefix)-signin", SignInScreen(app: app),
+                              viewport: portrait, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-events", NavigationStack {
+                EventListContent(events: [live, paused], onCreate: {})
+            }, viewport: portrait, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-live", NavigationStack {
+                QueueContent(event: live, contents: contents, lastUpdate: now)
+            }, viewport: landscape, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-paused", NavigationStack {
+                QueueContent(event: paused, contents: contents, lastUpdate: now)
+            }, size: .xxxLarge, viewport: portrait, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-qr", GuestShareView(event: live),
+                              viewport: portrait, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-settings", NotificationSettings(app: app, events: [live, paused]),
+                              viewport: portrait, widthClass: widthClass, style: style)
+            try await capture("\(prefix)-create", CreateEventView(app: app, onCreated: { _ in }),
+                              viewport: portrait, widthClass: widthClass, style: style)
+            if pad {
+                try await capture("\(prefix)-compact", NavigationStack {
+                    QueueContent(event: paused, contents: contents, lastUpdate: now)
+                }, size: .xxxLarge, viewport: CGSize(width: 390, height: 820),
+                   widthClass: .compact, style: style)
+            }
+        }
+    }
+
     // Run on a real iPad simulator, not just a phone resized in a screenshot.
     @MainActor
     func testIPadPortraitLandscapeAndCompactWindow() async throws {
@@ -350,14 +445,15 @@ final class NextHitScreenTests: XCTestCase {
 
     @MainActor
     private func capture<Content: View>(_ name: String, _ content: Content, size: DynamicTypeSize = .large,
-                                        viewport: CGSize? = nil, widthClass: UserInterfaceSizeClass = .compact) async throws {
+                                        viewport: CGSize? = nil, widthClass: UserInterfaceSizeClass = .compact,
+                                        style: UIUserInterfaceStyle = .dark) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             throw XCTSkip("Screenshots require an iOS window scene.")
         }
         let window = UIWindow(windowScene: scene)
         let parent = UIViewController()
         window.rootViewController = parent
-        window.overrideUserInterfaceStyle = .dark
+        window.overrideUserInterfaceStyle = style
         window.isHidden = false
         defer { window.isHidden = true }
 
@@ -370,7 +466,8 @@ final class NextHitScreenTests: XCTestCase {
             .foregroundStyle(Booth.ink)
             .tint(Booth.accent)
             .environment(\.dynamicTypeSize, size)
-            .environment(\.horizontalSizeClass, widthClass))
+            .environment(\.horizontalSizeClass, widthClass)
+            .environment(\.colorScheme, style == .dark ? .dark : .light))
         host.safeAreaRegions = []
         parent.addChild(host)
         parent.view.addSubview(host.view)
