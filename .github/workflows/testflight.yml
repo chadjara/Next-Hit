@@ -1,29 +1,52 @@
 name: Upload to internal TestFlight
 on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub-hosted macOS runner
-        type: choice
-        default: macos-26
-        options: [macos-26, macos-26-intel]
-
+  push:
+    branches: [release/testflight-light-dark-verified-20261229]
 permissions:
   contents: read
-
 concurrency:
   group: next-hit-testflight
-
+  cancel-in-progress: false
 jobs:
   upload:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 35
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/release/testflight-light-dark-verified-20261229'
+    runs-on: macos-26-intel
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Archive, sign, and upload
+          fetch-depth: 2
+      - name: Verify reviewed source
+        run: |
+          test "$(git rev-parse HEAD^)" = "f10aad926c1f17134a2dda0501da8695357b4afd"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/testflight.yml ios/verify-and-upload-universal.sh)"
+      - name: Build and test Next Hit on iPhone and iPad
+        shell: bash
+        run: bash ios/test-simulators.sh
+      - name: Export both-appearance screenshots
+        if: always()
+        continue-on-error: true
+        run: |
+          for family in iPhone iPad; do
+            if [[ -d "$RUNNER_TEMP/NextHit-$family.xcresult" ]]; then
+              mkdir -p "$RUNNER_TEMP/NextHitAppearanceScreens/$family"
+              xcrun xcresulttool export attachments --path "$RUNNER_TEMP/NextHit-$family.xcresult" \
+                --output-path "$RUNNER_TEMP/NextHitAppearanceScreens/$family"
+            fi
+          done
+      - name: Save synthetic appearance screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        continue-on-error: true
+        with:
+          name: NextHitAppearanceScreens
+          path: |
+            ${{ runner.temp }}/NextHitAppearanceScreens/**/*.png
+            ${{ runner.temp }}/NextHitAppearanceScreens/**/manifest.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Archive, verify and upload signed IPA
         env:
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
@@ -31,6 +54,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN || 'https://nexthit.cjaratech.com' }}
+          NEXT_HIT_API_ORIGIN: 'https://nexthit.cjaratech.com'
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-        run: bash ios/testflight.sh
+        run: bash ios/verify-and-upload-universal.sh
