@@ -3,12 +3,13 @@
 export const catalogRoot = '/catalog/20261217';
 export const fold = value => String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export const words = value => fold(value).split(/ +/u).filter(Boolean);
-export const shardKey = value => {
+function searchWord(value) {
   const tokens = words(value);
   const stop = new Set(['the','a','an','de','del','la','el','las','los','un','una','and','y']);
   const first = tokens.find(t => t.length >= 2 && !stop.has(t)) ?? tokens.find(t => t.length >= 2) ?? '';
-  return /^[a-z0-9]{2}/.test(first) ? first.slice(0, 2) : null;
-};
+  return /^[a-z0-9]{2}/.test(first) ? first : null;
+}
+export const shardKey = value => searchWord(value)?.slice(0,2) ?? null;
 function oneEdit(a, b) {
   if (Math.abs(a.length - b.length) > 1) return false;
   if (a.length === b.length) {
@@ -71,10 +72,15 @@ export async function searchCatalog({ query = '', artist = '', title = '', selec
     const rows = await file(`artists/${selectedArtist}.json`);
     return { artists: [], songs: rankRows(rows, '', '', title || query, 24) };
   }
-  const key = shardKey(artist || query || title);
-  if (!key) return { artists: [], songs: [] };
-  const [rows, artistRows] = await Promise.all([file(`search/${key}.json`), file('artist-directory/all.json')]);
+  const token = searchWord(title || query || artist);
+  if (!token) return { artists: [], songs: [] };
+  const [splits, artistRows] = await Promise.all([file('search/splits.json'), file('artist-directory/all.json')]);
+  let key = token.slice(0,2);
+  const splitSet = new Set(splits);
+  while (key.length < token.length && key.length < 4 && splitSet.has(key)) key = token.slice(0,key.length+1);
+  const rows = await file(`search/${key}.json`);
   const artistQuery = artist || query;
   const artists = artistQuery && !title ? artistRows.map(([id, name]) => ({ id, name, score: matchScore(artistQuery, name) })).filter(x => x.score).sort((a,b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 5) : [];
   return { artists, songs: rankRows(rows, query, artist, title) };
 }
+

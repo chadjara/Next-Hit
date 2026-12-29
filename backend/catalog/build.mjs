@@ -9,11 +9,12 @@ const [file, root, exportCSV] = process.argv.slice(2);
 if (!file || !root || existsSync(root)) throw new Error('Usage: build.mjs catalog.sqlite NEW-output-directory [export.csv]');
 const db = new DatabaseSync(file, { readOnly: true });
 const stop = new Set(['the','a','an','de','del','la','el','las','los','un','una','and','y']);
-const keys = value => {
+const searchWords = value => {
   const all = words(value).filter(t => /^[a-z0-9]{2}/.test(t));
   const filtered = all.filter(t => !stop.has(t));
-  return new Set((filtered.length ? filtered : all).map(t => t.slice(0,2)));
+  return filtered.length ? filtered : all;
 };
+const keys = value => new Set(searchWords(value).map(t => t.slice(0,2)));
 const artists = new Map(db.prepare('SELECT key,name FROM artist_roster').all().map(({key,name})=>[key,{id:createHash('sha256').update(key).digest('hex').slice(0,24),name,rows:[]} ]));
 const search = new Map(), lookup = new Map(), ai = new Map();
 const add = (map,key,row) => { if (!map.has(key)) map.set(key,[]); map.get(key).push(row); };
@@ -45,12 +46,38 @@ function save(dir,key,rows,max){
   if(bytes>max)throw Error('Oversized catalog shard: '+dir+'/'+key+' ('+bytes+')');
   mkdirSync(join(root,dir),{recursive:true});writeFileSync(join(root,dir,key+'.json'),data);files++;totalBytes+=bytes;return bytes;
 }
-for(const [key,rows] of search)maxSearch=Math.max(maxSearch,save('search',key,rows,8*1024*1024));
+// Adaptive prefix buckets keep autocomplete payloads small. When a prefix is
+// broad, its preview is intentionally limited; a more specific word or selecting
+// an artist exposes the full catalog. Artist lists and ID lookup remain complete.
+const SEARCH_BUDGET=1024*1024, PREVIEW_LIMIT=1200, MAX_DEPTH=4;
+const splitKeys=[];
+let previewCount=0;
+function pickPreview(rows,key) {
+  const score=r=>{const title=fold(r[1]),artist=fold(r[2]);return title===key?0:artist===key?1:title.startsWith(key)?2:artist.startsWith(key)?3:4;};
+  // Sort only when a shard is broad; deterministic selection and stable title ranking.
+  return rows.map(r=>[score(r),r]).sort((a,b)=>a[0]-b[0]||a[1][1].localeCompare(b[1][1],'en')||a[1][0].localeCompare(b[1][0])).slice(0,PREVIEW_LIMIT).map(x=>x[1]);
+}
+function writeSearch(key,rows) {
+  const size=Buffer.byteLength(JSON.stringify(rows));
+  if(size <= SEARCH_BUDGET){maxSearch=Math.max(maxSearch,save('search',key,rows,SEARCH_BUDGET));return;}
+  previewCount++;
+  maxSearch=Math.max(maxSearch,save('search',key,pickPreview(rows,key),SEARCH_BUDGET));
+  if(key.length>=MAX_DEPTH)return;
+  const children=new Map();
+  for(const row of rows){
+    const suffixes=new Set([...searchWords(row[1]),...searchWords(row[2])].filter(t=>t.startsWith(key)&&t.length>key.length).map(t=>t.slice(0,key.length+1)));
+    for(const prefix of suffixes)add(children,prefix,row);
+  }
+  if(children.size){splitKeys.push(key);for(const [prefix,items] of children)writeSearch(prefix,items);}
+}
+for(const [key,rows] of search)writeSearch(key,rows);
+save('search','splits',splitKeys,400_000);
 for(const [key,rows] of lookup)maxLookup=Math.max(maxLookup,save('lookup',key,rows,230_000));
 for(const [key,rows] of ai)save('artist-index',key,rows,400_000);
 for(const item of artists.values())if(item.rows.length)maxArtist=Math.max(maxArtist,save('artists',item.id,item.rows,4*1024*1024));
 const represented=[...artists.values()].filter(x=>x.rows.length);
 save('artist-directory','all',represented.map(x=>[x.id,x.name]),400_000);
-const manifest={source:'MusicBrainz canonical 2026-12-17',license:'CC0',recordings:count,artists:represented.length,excluded,files:files+1,totalBytes,maxSearch,maxLookup,maxArtist,coverage:'Curated multilingual artist roster; not all songs or a definitive popularity ranking.',dataset:'https://musicbrainz.org/doc/Canonical_MusicBrainz_data'};
+const manifest={source:'MusicBrainz canonical 2026-12-17',license:'CC0',recordings:count,artists:represented.length,excluded,files:files+1,totalBytes,maxSearch,maxLookup,maxArtist,previewCount,coverage:'Curated multilingual artist roster; not all songs or a definitive popularity ranking.',dataset:'https://musicbrainz.org/doc/Canonical_MusicBrainz_data'};
 if(files+1>19500)throw Error('Free tier file limit would be exceeded');
 mkdirSync(root,{recursive:true});writeFileSync(join(root,'manifest.json'),JSON.stringify(manifest,null,2));console.log(JSON.stringify(manifest));
+
