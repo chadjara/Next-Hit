@@ -1,4 +1,5 @@
-import { searchCatalog, fold } from "/catalog-search.js?v=1";
+import { searchCatalog, browseCollection, fold } from "/catalog-search.js?v=2";
+import { collections } from "/catalog-collections.js?v=1";
 import { containsLink } from "/song-text.js?v=1";
 
 const get = id => document.getElementById(id);
@@ -21,17 +22,21 @@ let checking = false;
 
 const query = get("catalog-query"), advanced = get("advanced-search"), advancedArtist = get("advanced-artist"), advancedTitle = get("advanced-title");
 const results = get("catalog-results"), catalogStatus = get("catalog-status"), manualToggle = get("manual-toggle");
+const category = get("browse-category");
+for (const item of collections) {
+  const option=document.createElement("option"); option.value=item.id; option.textContent=item.label; category.append(option);
+}
 let selected = null, scope = null, manual = false, generation = 0, timer;
 function clearSuggestions() { results.replaceChildren(); results.hidden = true; catalogStatus.textContent = ""; }
 function invalidateSearch() { generation++; clearTimeout(timer); clearSuggestions(); }
 function dropSelection() { selected = null; submissionID = null; get("selected-song").hidden = true; }
 function resetCatalog() {
   invalidateSearch(); dropSelection(); scope = null; get("artist-scope").hidden = true;
-  query.placeholder = "Search songs or artists"; query.value = ""; advancedArtist.value = ""; advancedTitle.value = ""; advanced.open = false;
+  query.placeholder = "Search songs or artists"; query.value = ""; advancedArtist.value = ""; advancedTitle.value = ""; category.value = ""; advanced.open = false;
   setManual(false);
 }
 function setManual(value) {
-  manual = value; invalidateSearch(); dropSelection();
+  manual = value; invalidateSearch(); dropSelection(); category.value = "";
   get("catalog-fields").hidden = value; get("manual-fields").hidden = !value;
   manualToggle.setAttribute("aria-expanded", String(value));
   manualToggle.textContent = value ? "Search the music catalog instead" : "Can't find your song? Enter it manually";
@@ -40,7 +45,7 @@ function setManual(value) {
 }
 function chooseArtist(item) {
   dropSelection(); scope = item; invalidateSearch();
-  query.value = ""; advancedArtist.value = ""; advancedTitle.value = ""; advanced.open = false;
+  query.value = ""; advancedArtist.value = ""; advancedTitle.value = ""; category.value = ""; advanced.open = false;
   get("artist-scope-name").textContent = item.name; get("artist-scope").hidden = false;
   query.placeholder = "Search this artist’s songs";
   query.focus(); scheduleSearch();
@@ -57,8 +62,35 @@ function suggestion(label, detail, action) {
   const sub = document.createElement("span"); sub.textContent = detail;
   button.append(name, sub); button.addEventListener("click", action); return button;
 }
+function renderCollection(songs, label, visible=20) {
+  results.replaceChildren();
+  for(const item of songs.slice(0,visible))results.append(suggestion(item.title,item.artist,()=>chooseSong(item)));
+  if(visible<songs.length){
+    const more=suggestion("Show more songs",`Showing ${visible} of ${songs.length}`,()=>{
+      renderCollection(songs,label,visible+20);
+      results.children[visible]?.focus();
+    });
+    more.classList.add("collection-more");results.append(more);
+  }
+  results.hidden=!songs.length;
+  catalogStatus.textContent=songs.length?`${label} · ${songs.length} curated picks`:"No picks available. Try another category or search by title.";
+}
+async function showCollection(){
+  invalidateSearch();
+  if(!category.value||!advanced.open||manual||selected)return;
+  const id=category.value, version=generation;
+  catalogStatus.textContent="Loading collection…";
+  try{
+    const songs=await browseCollection(id);
+    if(version!==generation||manual||selected||category.value!==id||!advanced.open)return;
+    renderCollection(songs,collections.find(c=>c.id===id)?.label||"Collection");
+  }catch{
+    if(version===generation)catalogStatus.textContent="Collection unavailable. You can still search or enter a song manually.";
+  }
+}
 function scheduleSearch() {
   invalidateSearch(); if (manual || selected) return;
+  if(category.value&&advanced.open){void showCollection();return;}
   const q = query.value.trim(), a = advanced.open ? advancedArtist.value.trim() : "", t = advanced.open ? advancedTitle.value.trim() : "";
   if (!scope && fold(a || q || t).length < 2) return;
   const version = generation;
@@ -71,16 +103,21 @@ function scheduleSearch() {
       for (const item of found.artists) results.append(suggestion(item.name, "Artist · choose to browse songs", () => chooseArtist(item)));
       for (const item of found.songs) results.append(suggestion(item.title, item.artist, () => chooseSong(item)));
       results.hidden = !results.childElementCount;
-      catalogStatus.textContent = results.hidden ? "No matches. Try another spelling or enter the song manually." : "Choose a result";
+      catalogStatus.textContent = results.hidden ? "No matches. Try another spelling or enter the song manually." : (a && !t || scope && !q) ? "Choose a song · curated picks first when available" : "Choose a result";
     } catch {
       if (version === generation) catalogStatus.textContent = "Catalog unavailable. You can still enter the song manually.";
     }
   }, 160);
 }
 manualToggle.addEventListener("click", () => { setManual(!manual); showError(""); (manual ? title : query).focus(); });
-for (const control of [query, advancedArtist, advancedTitle]) control.addEventListener("input", () => { dropSelection(); scheduleSearch(); });
-advanced.addEventListener("toggle", () => { if (!selected) scheduleSearch(); });
-get("clear-artist").addEventListener("click", () => { scope = null; get("artist-scope").hidden = true; query.value = ""; query.placeholder = "Search songs or artists"; dropSelection(); invalidateSearch(); query.focus(); });
+for (const control of [query, advancedArtist, advancedTitle]) control.addEventListener("input", () => { category.value=""; dropSelection(); scheduleSearch(); });
+category.addEventListener("change", () => {
+  dropSelection(); scope=null; get("artist-scope").hidden=true;
+  query.value=""; query.placeholder="Search songs or artists"; advancedArtist.value=""; advancedTitle.value="";
+  scheduleSearch();
+});
+advanced.addEventListener("toggle", () => { if (!advanced.open) category.value=""; if (!selected) scheduleSearch(); });
+get("clear-artist").addEventListener("click", () => { scope = null; category.value=""; get("artist-scope").hidden = true; query.value = ""; query.placeholder = "Search songs or artists"; dropSelection(); invalidateSearch(); query.focus(); });
 get("change-song").addEventListener("click", () => { dropSelection(); query.focus(); scheduleSearch(); });
 
 

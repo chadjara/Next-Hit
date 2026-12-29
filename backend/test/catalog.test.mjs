@@ -41,3 +41,10 @@ test('large prefix lookup uses specific split shards and scoped artist lists', a
     assert(paths.some(x=>x.endsWith('search/vi.json')));
   } finally {globalThis.fetch=old;}
 });
+
+test('curated picks break ties without outranking an exact title match',()=>{
+  const rows=[['a','A lesser known song','Artist'],['b','Popular song','Artist'],['c','Popular song remix','Artist']];
+  const preferred=new Map([['b',1],['c',2]]);
+  assert.equal(rankRows(rows,'','Artist','',12,preferred)[0].id,'b');
+  assert.equal(rankRows(rows,'','','A lesser known song',12,preferred)[0].id,'a');
+});

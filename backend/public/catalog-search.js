@@ -1,3 +1,4 @@
+import { collectionIDs } from './catalog-collections.js';
 // Static music metadata only. Search runs on the guest device; no live music API.
 // Data files are public and contain no guest information.
 export const catalogRoot = '/catalog/20261217';
@@ -36,7 +37,7 @@ function matchScore(query, candidate) {
   if (tokens.every(t => hay.some(w => w.startsWith(t) || (t.length >= 4 && oneEdit(t, w.slice(0, t.length))) || (t.length >= 4 && oneEdit(t, w))))) return 20;
   return 0;
 }
-export function rankRows(rows, query, artist = '', title = '', limit = 12) {
+export function rankRows(rows, query, artist = '', title = '', limit = 12, preferred = new Map()) {
   const results = new Map();
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== 3) continue;
@@ -48,7 +49,7 @@ export function rankRows(rows, query, artist = '', title = '', limit = 12) {
     const score = q + (artist ? a : 0) + (title ? t : 0);
     if (!results.has(key) || score > results.get(key).score) results.set(key, { id, title: name, artist: credit, score });
   }
-  return [...results.values()].sort((a,b) => b.score - a.score || a.title.localeCompare(b.title)).slice(0, limit);
+  return [...results.values()].sort((a,b) => b.score - a.score || (preferred.get(a.id) ?? Infinity) - (preferred.get(b.id) ?? Infinity) || a.title.localeCompare(b.title)).slice(0, limit);
 }
 const cache = new Map();
 async function file(path) {
@@ -65,22 +66,32 @@ async function file(path) {
   }
   return cache.get(path);
 }
+export async function browseCollection(id){
+  if(!collectionIDs.has(id))return [];
+  const rows=await file(`categories/${id}.json`);
+  return rows.filter(r=>Array.isArray(r)&&r.length===3).map(([id,title,artist])=>({id,title,artist}));
+}
 export async function searchCatalog({ query = '', artist = '', title = '', selectedArtist = null } = {}) {
-  // Artist selection loads just that artist's compact recording list. Otherwise fetch
-  // one bounded prefix shard; the user's text never reaches an API endpoint.
+  const preferred=new Map(await file('categories/picks.json').catch(()=>[]));
   if (selectedArtist) {
     const rows = await file(`artists/${selectedArtist}.json`);
-    return { artists: [], songs: rankRows(rows, '', '', title || query, 24) };
+    return { artists: [], songs: rankRows(rows, '', '', title || query, 24, preferred) };
   }
   const token = searchWord(title || query || artist);
   if (!token) return { artists: [], songs: [] };
   const [splits, artistRows] = await Promise.all([file('search/splits.json'), file('artist-directory/all.json')]);
+  const artistQuery = artist || query;
+  const artists = artistQuery && !title ? artistRows.map(([id, name]) => ({ id, name, score: matchScore(artistQuery, name) })).filter(x => x.score).sort((a,b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 5) : [];
+  // When the guest types the exact artist name, search that artist's full list
+  // rather than an alphabetic broad-prefix preview. Featured picks break ties.
+  const exactArtist = !title && artists.find(item => fold(item.name)===fold(artistQuery));
+  if(exactArtist){
+    const rows=await file(`artists/${exactArtist.id}.json`);
+    return {artists,songs:rankRows(rows,'','','',12,preferred)};
+  }
   let key = token.slice(0,2);
   const splitSet = new Set(splits);
   while (key.length < token.length && key.length < 4 && splitSet.has(key)) key = token.slice(0,key.length+1);
   const rows = await file(`search/${key}.json`);
-  const artistQuery = artist || query;
-  const artists = artistQuery && !title ? artistRows.map(([id, name]) => ({ id, name, score: matchScore(artistQuery, name) })).filter(x => x.score).sort((a,b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 5) : [];
-  return { artists, songs: rankRows(rows, query, artist, title) };
+  return { artists, songs: rankRows(rows, query, artist, title, 12, preferred) };
 }
-

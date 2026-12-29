@@ -1,3 +1,4 @@
+import { editorialPicks } from './editorial.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, writeFileSync, existsSync, createWriteStream, statSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -18,6 +19,7 @@ const keys = value => new Set(searchWords(value).map(t => t.slice(0,2)));
 const artists = new Map(db.prepare('SELECT key,name FROM artist_roster').all().map(({key,name})=>[key,{id:createHash('sha256').update(key).digest('hex').slice(0,24),name,rows:[]} ]));
 const search = new Map(), lookup = new Map(), ai = new Map();
 const add = (map,key,row) => { if (!map.has(key)) map.set(key,[]); map.get(key).push(row); };
+const editorial=editorialPicks();
 let count = 0, excluded = 0;
 const csv = exportCSV ? createWriteStream(exportCSV,{encoding:'utf8',flags:'wx'}) : null;
 function csvEscape(x) {
@@ -33,6 +35,7 @@ for (const entry of db.prepare('SELECT id,title,artist,groups_json FROM recordin
   const row=[entry.id,title,artist]; count++;
   add(lookup,entry.id.slice(0,3),row);
   const groups=JSON.parse(entry.groups_json);
+  editorial.consider(row,groups);
   const allKeys=new Set([...keys(title),...keys(artist)]);
   for(const group of groups){const item=artists.get(group);if(item){item.rows.push(row);for(const k of keys(item.name))allKeys.add(k);}}
   for(const k of allKeys)add(search,k,row);
@@ -77,7 +80,12 @@ for(const [key,rows] of ai)save('artist-index',key,rows,400_000);
 for(const item of artists.values())if(item.rows.length)maxArtist=Math.max(maxArtist,save('artists',item.id,item.rows,4*1024*1024));
 const represented=[...artists.values()].filter(x=>x.rows.length);
 save('artist-directory','all',represented.map(x=>[x.id,x.name]),400_000);
-const manifest={source:'MusicBrainz canonical 2026-12-17',license:'CC0',recordings:count,artists:represented.length,excluded,files:files+1,totalBytes,maxSearch,maxLookup,maxArtist,previewCount,coverage:'Curated multilingual artist roster; not all songs or a definitive popularity ranking.',dataset:'https://musicbrainz.org/doc/Canonical_MusicBrainz_data'};
+const curated=editorial.finish();
+for(const [key,rows] of Object.entries(curated.lists))save('categories',key,rows,100_000);
+save('categories','picks',curated.preferred,100_000);
+const collectionCounts=Object.fromEntries(Object.entries(curated.lists).map(([id,rows])=>[id,rows.length]));
+save('categories','counts',Object.entries(collectionCounts),10_000);
+const manifest={collections:collectionCounts,curatedMatches:curated.matched,curatedCandidates:curated.candidates,curatedArtists:curated.coveredArtists,source:'MusicBrainz canonical 2026-12-17',license:'CC0',recordings:count,artists:represented.length,excluded,files:files+1,totalBytes,maxSearch,maxLookup,maxArtist,previewCount,coverage:'Curated multilingual artist roster; not all songs or a definitive popularity ranking.',dataset:'https://musicbrainz.org/doc/Canonical_MusicBrainz_data'};
 if(files+1>19500)throw Error('Free tier file limit would be exceeded');
 mkdirSync(root,{recursive:true});writeFileSync(join(root,'manifest.json'),JSON.stringify(manifest,null,2));console.log(JSON.stringify(manifest));
 

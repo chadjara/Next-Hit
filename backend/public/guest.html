@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Next Hit · Song requests</title>
   <link rel="icon" href="/mark.png?v=3" type="image/png">
-  <link rel="stylesheet" href="/guest.css?v=6">
-  <script type="module" src="/guest.js?v=6"></script>
+  <link rel="stylesheet" href="/guest.css?v=7">
+  <script type="module" src="/guest.js?v=7"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -68,6 +68,13 @@
             <div class="fields advanced-fields">
               <div><label for="advanced-artist">Artist</label><input id="advanced-artist" type="search" maxlength="120" placeholder="Artist name" autocomplete="off"></div>
               <div><label for="advanced-title">Song title</label><input id="advanced-title" type="search" maxlength="150" placeholder="Title" autocomplete="off"></div>
+            </div>
+            <div class="browse-fields">
+              <label for="browse-category">Browse Top 100 collections</label>
+              <select id="browse-category" aria-controls="catalog-results">
+                <option value="">Choose a category</option>
+              </select>
+              <p class="browse-note">Hand-picked favorites, not live chart rankings.</p>
             </div>
           </details>
           <p id="catalog-status" class="catalog-status" role="status"></p>

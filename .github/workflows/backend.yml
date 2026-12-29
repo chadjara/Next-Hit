@@ -33,7 +33,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: npm test && node --test test/catalog.test.mjs
+      - run: npm test && node --test test/catalog.test.mjs test/editorial.test.mjs
       - name: Build pinned music metadata snapshot
         if: inputs.verification_only != true
         run: bash catalog/prepare.sh --fetch-pinned

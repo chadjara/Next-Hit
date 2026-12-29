@@ -166,6 +166,25 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
     assert.ok((await api(`events/${draft.id}/queue`, "GET", undefined, token)).songs.some(s=>/bidi bidi bom bom/i.test(s.title)));
+    // Advanced Search: browse a curated collection, page through it, then submit;
+    // picking the same canonical song via browse adds to its existing count.
+    await page.getByRole("button", { name: "Request another song" }).click();
+    await page.getByText("Advanced Search").click();
+    const advancedArtist=page.locator("#advanced-artist");
+    await advancedArtist.fill("Michael Jackson");
+    await page.getByRole("button", { name: /^Billie Jean Michael Jackson$/i }).first().waitFor();
+    const songs=page.locator("#catalog-results .suggestion").filter({hasNotText:"Artist · choose"});
+    assert.match(await songs.first().innerText(),/Billie Jean/i);
+    await page.locator("#browse-category").selectOption("pop");
+    await page.getByText("Pop & Dance · 100 curated picks").waitFor();
+    assert.equal(await page.locator("#catalog-results button.suggestion").count(),21);
+    await page.getByRole("button",{name:/Show more songs/}).click();
+    assert.equal(await page.locator("#catalog-results button.suggestion").count(),41);
+    await page.getByRole("button", { name: /^Billie Jean Michael Jackson$/i }).first().click();
+    await send.click();
+    await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    const afterBrowse=await api(`events/${draft.id}/queue`, "GET", undefined, token);
+    assert.equal(afterBrowse.songs.find(s=>s.title==="Billie Jean"&&s.artist==="Michael Jackson").count,3);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await api(`events/${draft.id}`, "DELETE", undefined, token);
     await page.reload();

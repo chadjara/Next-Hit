@@ -1,0 +1,2 @@
+export const collections = Object.freeze([["essentials","Party Essentials"],["pop","Pop & Dance"],["hiphop","Hip-Hop & R&B"],["rock","Rock & Alternative"],["latin","Latin & Reggaetón"],["regional","Regional Mexican & Tejano"],["country","Country"],["80s90s","80s & 90s Throwbacks"],["00s10s","2000s & 2010s Hits"]].map(([id,label])=>Object.freeze({id,label})));
+export const collectionIDs=new Set(collections.map(c=>c.id));

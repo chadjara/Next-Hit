@@ -177,3 +177,10 @@ button.manual-toggle { margin: .6rem 0 .3rem; width: 100%; justify-content: flex
 .selected-song > div { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .artist-scope strong { min-width: 0; overflow-wrap: anywhere; }
 .selected-song .text-action, .artist-scope .text-action { flex: none; }
+
+/* Optional collection browsing shares the same restrained catalog design. */
+.browse-fields { border-top: 1px solid var(--rule); padding: .9rem 0 .8rem; }
+.browse-fields label { color: var(--ink); }
+.browse-fields select { display:block; width:100%; min-width:0; max-width:100%; min-height:3.375rem; margin:.5rem 0 .4rem; border:1px solid var(--line); border-radius:.875rem; padding:.75rem .8rem; background:var(--field); color:var(--ink); font:inherit; font-size:1rem; }
+.browse-note { color:var(--muted); font-size:.8rem; line-height:1.45; }
+button.collection-more { align-items:center; color:var(--accent); text-align:center; font-weight:650; }

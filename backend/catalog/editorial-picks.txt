@@ -1,0 +1,216 @@
+# Next Hit editorial party picks. Not chart rankings. genre;era|artist|song titles separated by ~.
+pop;80s90s|Michael Jackson|Billie Jean~Beat It~Thriller~Smooth Criminal~Bad~P.Y.T. (Pretty Young Thing)~Black or White~Man in the Mirror
+pop;80s90s|Madonna|Like a Prayer~Vogue~Into the Groove~Holiday~Material Girl~Like a Virgin~La Isla Bonita~Express Yourself
+pop;80s90s|Whitney Houston|I Wanna Dance with Somebody (Who Loves Me)~How Will I Know~I Will Always Love You~I'm Every Woman~So Emotional
+pop;80s90s|Prince|1999~Kiss~Let's Go Crazy~Purple Rain~When Doves Cry~Raspberry Beret
+pop;80s90s|Cyndi Lauper|Girls Just Want to Have Fun~Time After Time~True Colors
+pop;80s90s|Janet Jackson|Together Again~Rhythm Nation~Escapade~That's the Way Love Goes
+pop;classic|ABBA|Dancing Queen~Mamma Mia~Take a Chance on Me~Gimme! Gimme! Gimme! (A Man After Midnight)~Waterloo~Super Trouper
+pop;classic|Bee Gees|Stayin' Alive~Night Fever~You Should Be Dancing~How Deep Is Your Love
+pop;classic|Earth, Wind & Fire|September~Boogie Wonderland~Let's Groove~After the Love Has Gone
+pop;classic|Kool & the Gang|Celebration~Get Down on It~Ladies' Night~Jungle Boogie
+pop;classic|Donna Summer|Hot Stuff~Last Dance~Bad Girls~I Feel Love
+pop;classic|Gloria Gaynor|I Will Survive
+pop;classic|Chic|Le Freak~Good Times
+pop;classic|Sister Sledge|We Are Family
+pop;80s90s|Spice Girls|Wannabe~Say You'll Be There~Spice Up Your Life
+pop;80s90s|Backstreet Boys|I Want It That Way~Everybody (Backstreet's Back)~As Long as You Love Me~Larger Than Life
+pop;80s90s|Britney Spears|...Baby One More Time~(You Drive Me) Crazy
+pop;00s10s|Britney Spears|Toxic~Gimme More~Womanizer~Circus~Till the World Ends
+pop;00s10s|Lady Gaga|Poker Face~Bad Romance~Just Dance~Born This Way~Telephone~Alejandro~The Edge of Glory
+pop;00s10s|Katy Perry|Firework~Teenage Dream~California Gurls~Roar~Last Friday Night (T.G.I.F.)
+pop;00s10s|Rihanna|Umbrella~Don't Stop the Music~Only Girl (In the World)~We Found Love~Diamonds~Work~Disturbia
+pop;00s10s|Beyoncé|Crazy in Love~Single Ladies (Put a Ring on It)~Halo~Love on Top~Run the World (Girls)
+pop;00s10s|Bruno Mars|24K Magic~That's What I Like~Locked Out of Heaven~Treasure~Just the Way You Are~Marry You
+pop;00s10s|Justin Timberlake|SexyBack~Can't Stop the Feeling!~Rock Your Body~Mirrors~Cry Me a River
+pop;00s10s|Taylor Swift|Shake It Off~Blank Space~Love Story~You Belong with Me~Style~Bad Blood
+pop;00s10s|Ariana Grande|Into You~thank u, next~7 rings~No Tears Left to Cry~Problem
+pop;00s10s|Avicii|Levels~Wake Me Up~Hey Brother~The Nights
+pop;00s10s|Daft Punk|One More Time~Get Lucky~Harder, Better, Faster, Stronger
+pop;80s90s|Daft Punk|Around the World
+pop;00s10s|Calvin Harris|Feel So Close~Summer~This Is What You Came For~How Deep Is Your Love
+pop;00s10s|David Guetta|Titanium~When Love Takes Over~Without You~Memories
+pop;00s10s|Kesha|TiK ToK~We R Who We R~Die Young
+pop;00s10s|Dua Lipa|New Rules~Don't Start Now~One Kiss
+pop;recent|Dua Lipa|Levitating~Physical~Dance The Night~Houdini
+pop;recent|The Weeknd|Blinding Lights~Save Your Tears~Can't Feel My Face~Starboy
+pop;recent|Sabrina Carpenter|Espresso~Please Please Please~Feather
+pop;recent|Miley Cyrus|Flowers~Party in the U.S.A.~Wrecking Ball
+pop;recent|Harry Styles|As It Was~Watermelon Sugar~Adore You
+pop;recent|Chappell Roan|Good Luck, Babe!~HOT TO GO!~Pink Pony Club
+hiphop;80s90s|2Pac|California Love~Changes~Dear Mama~Hit 'Em Up~I Get Around~Keep Ya Head Up
+hiphop;80s90s|The Notorious B.I.G.|Juicy~Big Poppa~Hypnotize~Mo Money Mo Problems~One More Chance
+hiphop;80s90s|Dr. Dre|Nuthin' but a 'G' Thang~Still D.R.E.~Let Me Ride
+hiphop;80s90s|Snoop Dogg|Gin and Juice~Who Am I (What's My Name)?~Murder Was the Case
+hiphop;80s90s|Nas|N.Y. State of Mind~If I Ruled the World (Imagine That)~The World Is Yours~It Ain't Hard to Tell
+hiphop;80s90s|Ice Cube|It Was a Good Day~Check Yo Self~You Know How We Do It
+hiphop;80s90s|Warren G|Regulate~This D.J.
+hiphop;80s90s|OutKast|Rosa Parks~Elevators (Me & You)~ATLiens
+hiphop;80s90s|Salt-N-Pepa|Push It~Shoop~Whatta Man~Let's Talk About Sex
+hiphop;80s90s|Coolio|Gangsta's Paradise~Fantastic Voyage~1, 2, 3, 4 (Sumpin' New)
+hiphop;80s90s|House of Pain|Jump Around
+hiphop;80s90s|N.W.A|Straight Outta Compton~Express Yourself
+hiphop;80s90s|A Tribe Called Quest|Can I Kick It?~Scenario~Electric Relaxation~Award Tour
+hiphop;80s90s|LL Cool J|Mama Said Knock You Out~Around the Way Girl~I Need Love
+hiphop;80s90s|Beastie Boys|Fight for Your Right~Sabotage~Intergalactic~No Sleep Till Brooklyn
+hiphop;80s90s|Wu-Tang Clan|C.R.E.A.M.~Protect Ya Neck~Triumph
+hiphop;80s90s|Lauryn Hill|Doo Wop (That Thing)~Ex-Factor~Everything Is Everything
+hiphop;80s90s|TLC|No Scrubs~Waterfalls~Creep~Unpretty
+hiphop;80s90s|Boyz II Men|End of the Road~I'll Make Love to You~Motownphilly
+hiphop;80s90s|Blackstreet|No Diggity
+hiphop;80s90s|Bell Biv DeVoe|Poison
+hiphop;00s10s|Usher|Yeah!~DJ Got Us Fallin' in Love~U Remind Me~Burn~Confessions Part II~Caught Up
+hiphop;00s10s|Eminem|Lose Yourself~Without Me~The Real Slim Shady~Stan~Not Afraid~Till I Collapse
+hiphop;00s10s|50 Cent|In da Club~Candy Shop~P.I.M.P.~21 Questions~Just a Lil Bit
+hiphop;00s10s|Nelly|Hot in Herre~Ride Wit Me~Dilemma~Country Grammar (Hot Shit)
+hiphop;00s10s|Missy Elliott|Get Ur Freak On~Work It~Lose Control~Pass That Dutch
+hiphop;00s10s|OutKast|Ms. Jackson~Hey Ya!~Roses~The Way You Move~So Fresh, So Clean
+hiphop;00s10s|Kanye West|Gold Digger~Stronger~Good Life~Heartless~Power~All of the Lights
+hiphop;00s10s|Jay-Z|Empire State of Mind~99 Problems~Dirt Off Your Shoulder~Izzo (H.O.V.A.)~Big Pimpin'
+hiphop;00s10s|Lil Wayne|A Milli~Lollipop~6 Foot 7 Foot~Got Money
+hiphop;00s10s|Ludacris|Stand Up~Move Bitch~Get Back~Money Maker
+hiphop;00s10s|T.I.|Whatever You Like~Live Your Life~What You Know
+hiphop;00s10s|Alicia Keys|Fallin'~No One~If I Ain't Got You~You Don't Know My Name
+hiphop;00s10s|Chris Brown|Run It!~Forever~With You~Yeah 3x~Look at Me Now~No Guidance
+hiphop;00s10s|Ne-Yo|So Sick~Closer~Miss Independent~Because of You
+hiphop;00s10s|Drake|Hotline Bling~One Dance~God's Plan~Nice for What~In My Feelings~Started from the Bottom
+hiphop;00s10s|Kendrick Lamar|HUMBLE.~Alright~Swimming Pools (Drank)~King Kunta~DNA.
+hiphop;00s10s|Cardi B|Bodak Yellow~I Like It~Money
+hiphop;recent|Kendrick Lamar|Not Like Us~luther~tv off
+hiphop;recent|SZA|Kill Bill~Snooze~Good Days
+hiphop;recent|Doja Cat|Say So~Kiss Me More~Paint The Town Red
+hiphop;recent|Megan Thee Stallion|Savage~Body~Hiss
+rock;classic|The Beatles|Hey Jude~Come Together~Let It Be~Twist and Shout~Here Comes the Sun~Can't Buy Me Love~Help!~Something
+rock;classic|The Rolling Stones|(I Can't Get No) Satisfaction~Paint It Black~Start Me Up~Gimme Shelter~Brown Sugar~Jumpin' Jack Flash
+rock;classic|Queen|Bohemian Rhapsody~Don't Stop Me Now~We Will Rock You~We Are the Champions~Another One Bites the Dust~Crazy Little Thing Called Love~Somebody to Love
+rock;classic|Fleetwood Mac|Dreams~Go Your Own Way~The Chain~Rhiannon~Don't Stop~Landslide
+rock;classic|Eagles|Hotel California~Take It Easy~Life in the Fast Lane~One of These Nights~Desperado
+rock;classic|Led Zeppelin|Stairway to Heaven~Whole Lotta Love~Immigrant Song~Black Dog~Rock and Roll
+rock;classic|AC/DC|Highway to Hell~T.N.T.~Back in Black~You Shook Me All Night Long~Thunderstruck~Hells Bells
+rock;classic|Creedence Clearwater Revival|Fortunate Son~Bad Moon Rising~Have You Ever Seen the Rain?~Proud Mary
+rock;classic|Elton John|Rocket Man~Tiny Dancer~Your Song~Bennie and the Jets~Crocodile Rock~I'm Still Standing
+rock;classic|Billy Joel|Piano Man~Uptown Girl~Just the Way You Are~We Didn't Start the Fire~Only the Good Die Young
+rock;classic|Bruce Springsteen|Born to Run~Dancing in the Dark~Born in the U.S.A.~Glory Days
+rock;80s90s|Journey|Don't Stop Believin'~Any Way You Want It~Separate Ways (Worlds Apart)~Open Arms~Faithfully
+rock;80s90s|Bon Jovi|Livin' on a Prayer~You Give Love a Bad Name~Wanted Dead or Alive~Bad Medicine
+rock;00s10s|Bon Jovi|It's My Life
+rock;80s90s|Guns N' Roses|Sweet Child o' Mine~Welcome to the Jungle~Paradise City~November Rain
+rock;80s90s|Def Leppard|Pour Some Sugar on Me~Photograph~Love Bites~Rock of Ages
+rock;80s90s|Toto|Africa~Rosanna~Hold the Line
+rock;80s90s|a-ha|Take On Me~The Sun Always Shines on T.V.
+rock;80s90s|The Police|Every Breath You Take~Roxanne~Message in a Bottle~Every Little Thing She Does Is Magic
+rock;80s90s|Tears for Fears|Everybody Wants to Rule the World~Shout~Head Over Heels~Mad World
+rock;80s90s|U2|With or Without You~Where the Streets Have No Name~I Still Haven't Found What I'm Looking For~Sunday Bloody Sunday
+rock;80s90s|The Cure|Just Like Heaven~Friday I'm in Love~Boys Don't Cry~Lovesong
+rock;80s90s|Depeche Mode|Enjoy the Silence~Personal Jesus~Just Can't Get Enough~Policy of Truth
+rock;80s90s|Nirvana|Smells Like Teen Spirit~Come as You Are~Lithium~In Bloom
+rock;80s90s|Oasis|Wonderwall~Don't Look Back in Anger~Champagne Supernova~Live Forever
+rock;80s90s|Red Hot Chili Peppers|Under the Bridge~Give It Away~Californication~Scar Tissue
+rock;80s90s|Green Day|Basket Case~When I Come Around~Good Riddance (Time of Your Life)~Longview
+rock;80s90s|The Cranberries|Zombie~Dreams~Linger
+rock;80s90s|No Doubt|Don't Speak~Just a Girl~Spiderwebs
+rock;80s90s|The Offspring|Come Out and Play~Self Esteem~Pretty Fly (for a White Guy)
+rock;00s10s|The Killers|Mr. Brightside~Somebody Told Me~When You Were Young~Human~All These Things That I've Done
+rock;00s10s|The White Stripes|Seven Nation Army~Fell in Love with a Girl
+rock;00s10s|Coldplay|Yellow~Viva la Vida~Clocks~Fix You~The Scientist~Paradise
+rock;00s10s|Linkin Park|In the End~Numb~What I've Done~Crawling~One Step Closer
+rock;00s10s|blink-182|All the Small Things~What's My Age Again?~I Miss You~First Date
+rock;00s10s|Fall Out Boy|Sugar, We're Goin Down~Dance, Dance~Thnks fr th Mmrs~Centuries
+rock;00s10s|My Chemical Romance|Welcome to the Black Parade~Teenagers~Helena~I'm Not Okay (I Promise)
+rock;00s10s|Paramore|Misery Business~Still Into You~Ain't It Fun~Decode
+latin;80s90s|Selena|Bidi Bidi Bom Bom~Como la Flor~Amor Prohibido~No Me Queda Más~La Carcacha~Si Una Vez~Fotos y Recuerdos~Techno Cumbia
+latin;80s90s|Gloria Trevi|Pelo Suelto~Dr. Psiquiatra
+latin;80s90s|Ricky Martin|Livin' la Vida Loca~María~La Copa de la Vida~Vuelve
+latin;80s90s|Shakira|Estoy Aquí~¿Dónde Estás Corazón?~Ojos Así~Ciega, Sordomuda~Si Te Vas
+latin;80s90s|Luis Miguel|Ahora Te Puedes Marchar~La Incondicional~Cuando Calienta el Sol~Suave~La Media Vuelta~Hasta Que Me Olvides~No Sé Tú~Será Que No Me Amas
+latin;80s90s|Juan Gabriel|Querida~Hasta Que Te Conocí~El Noa Noa~Así Fue~Amor Eterno
+latin;80s90s|Los del Río|Macarena
+latin;80s90s|Elvis Crespo|Suavemente~Tu Sonrisa~Píntame
+latin;80s90s|Celia Cruz|La Vida Es Un Carnaval~Quimbara~Bemba Colorá
+latin;80s90s|Marc Anthony|Vivir Lo Nuestro~Y Hubo Alguien~Contra la Corriente~Hasta Ayer
+latin;80s90s|Juan Luis Guerra|Burbujas de Amor~Ojalá Que Llueva Café~La Bilirrubina~El Costo de la Vida~Bachata Rosa
+latin;00s10s|Marc Anthony|Vivir Mi Vida~Flor Pálida~Ahora Quién~Tu Amor Me Hace Bien~Aguanilé
+latin;00s10s|Don Omar|Danza Kuduro~Dile~Pobre Diabla~Dale Don Dale~Salió el Sol~Taboo~Angelito
+latin;00s10s|Daddy Yankee|Gasolina~Lo Que Pasó, Pasó~Rompe~Limbo~Con Calma~Shaky Shaky~Dura~Pose~Llamado de Emergencia
+latin;00s10s|Wisin & Yandel|Rakata~Abusadora~Pam Pam~Noche de Sexo~Sexy Movimiento~Me Estás Tentando~Algo Me Gusta de Ti
+latin;00s10s|Nicky Jam|El Perdón~Hasta el Amanecer~Travesuras~X~Te Busco
+latin;00s10s|Ivy Queen|Quiero Bailar~Te He Querido, Te He Llorado~La Vida Es Así
+latin;00s10s|Tego Calderón|Pa' Que Retozen~Guasa Guasa~Al Natural
+latin;00s10s|J Balvin|Mi Gente~Ginza~Ay Vamos~6 AM~Safari~Reggaeton
+latin;00s10s|Shakira|Hips Don't Lie~Waka Waka (This Time for Africa)~Whenever, Wherever~La Tortura~Chantaje~Suerte~Loca
+latin;00s10s|Enrique Iglesias|Bailando~Duele el Corazón~Súbeme la Radio~El Perdedor~Cuando Me Enamoro
+latin;00s10s|Juanes|La Camisa Negra~A Dios le Pido~Es Por Ti~Fotografía~Me Enamora
+latin;00s10s|Carlos Vives|La Bicicleta~Volví a Nacer~Robarte un Beso
+latin;00s10s|Chayanne|Torero~Un Siglo Sin Ti
+latin;00s10s|Luis Fonsi|Despacito~Échame la Culpa~No Me Doy Por Vencido
+latin;00s10s|Romeo Santos|Propuesta Indecente~Eres Mía~Odio~Imitadora~Necio
+latin;00s10s|Aventura|Obsesión~Un Beso~Mi Corazoncito~Los Infieles~El Malo~Dile al Amor
+latin;recent|Bad Bunny|Tití Me Preguntó~Me Porto Bonito~Ojitos Lindos~Después de la Playa~Yo Perreo Sola~Callaíta~Dákiti~Moscow Mule~Safaera~Vete
+latin;recent|Karol G|TQG~Provenza~Bichota~Mi Ex Tenía Razón~Si Antes Te Hubiera Conocido~Tusa~Amargura
+latin;recent|Rauw Alejandro|Todo de Ti~Desesperados~Punto 40~Tattoo~Fantasías
+latin;recent|Feid|Luna~Feliz Cumpleaños Ferxxo~Normal~Classy 101~Hey Mor
+latin;recent|Ozuna|Se Preparó~Si No Te Quiere~El Farsante~Baila Baila Baila
+regional;classic|Vicente Fernández|Volver, Volver~El Rey~Por Tu Maldito Amor~Mujeres Divinas~Acá Entre Nos~Hermoso Cariño
+regional;00s10s|Vicente Fernández|Estos Celos~La Ley del Monte~De Qué Manera Te Olvido
+regional;classic|José Alfredo Jiménez|El Rey~Si Nos Dejan~Caminos de Guanajuato~Paloma Querida~Ella~Un Mundo Raro~La Media Vuelta
+regional;classic|Pedro Infante|Cien Años~Amorcito Corazón~Las Mañanitas~Bésame Mucho~Qué Te Ha Dado Esa Mujer
+regional;classic|Antonio Aguilar|Triste Recuerdo~Un Puño de Tierra~Caballo Prieto Azabache~El Hijo Desobediente
+regional;classic|Javier Solís|Sombras~En Mi Viejo San Juan~Esclavo y Amo~Payaso
+regional;80s90s|Ramón Ayala|Tragos Amargos~Un Rinconcito en el Cielo~Mi Piquito de Oro~Chaparra de Mi Amor~Bonita Finca de Adobe
+regional;80s90s|Los Tigres del Norte|La Puerta Negra~Jefe de Jefes~Contrabando y Traición~Golpes en el Corazón~La Banda del Carro Rojo~La Mesa del Rincón~Ni Parientes Somos
+regional;80s90s|Los Tucanes de Tijuana|La Chona~El Tucanazo~La Chica Sexy~Mis Tres Animales~El Centenario
+regional;80s90s|Bronco|Que No Quede Huella~Sergio el Bailador~Oro~Libros Tontos~Adoro~Dos Mujeres, Un Camino~Nunca Voy a Olvidarte
+regional;80s90s|Los Bukis|Tu Cárcel~Cómo Fui a Enamorarme de Ti~Acepto Mi Derrota~Yo Te Necesito~Mi Mayor Necesidad~Quiéreme
+regional;80s90s|Los Temerarios|Tu Última Canción~Ven Porque Te Necesito~Mi Vida Eres Tú~Como Tú~Te Quiero
+regional;80s90s|Los Ángeles Azules|Cómo Te Voy a Olvidar~El Listón de Tu Pelo~17 Años~Mi Niña Mujer~Entrega de Amor
+regional;80s90s|Banda Machos|La Culebra~El Gato y el Ratón~Al Gato y al Ratón~Casimira~Historia Sin Fin
+regional;00s10s|Banda El Recodo|Te Presumo~Y Llegaste Tú~La Mejor de Todas~El Sinaloense~Acábame de Matar
+regional;00s10s|Intocable|Fuerte No Soy~Sueña~Y Todo Para Qué~Aire~Enséñame a Olvidarte~¿Y Qué?
+regional;00s10s|Pesado|A Chillar a Otra Parte~Ojalá Que Te Mueras~Mi Primer Amor~Te Quiero Te Amo
+regional;00s10s|Bobby Pulido|Desvelado~Le Pediré~Se Murió de Amor
+regional;00s10s|Alejandro Fernández|Como Quien Pierde Una Estrella~Me Dediqué a Perderte~Se Me Va la Voz~No Sé Olvidar~Mátalas
+regional;00s10s|Pepe Aguilar|Por Mujeres Como Tú~Directo al Corazón~Prometiste~Por Una Mujer Bonita
+regional;00s10s|Banda MS|El Color de Tus Ojos~Mi Razón de Ser~Hermosa Experiencia~Háblame de Ti~Solo Con Verte~No Me Pidas Perdón
+regional;00s10s|La Arrolladora Banda El Limón|Ya Es Muy Tarde~El Final de Nuestra Historia~Mi Segunda Vida~La Llamada de Mi Ex~Entre Beso y Beso~El Ruido de Tus Zapatos
+regional;00s10s|Banda Los Recoditos|Ando Bien Pedo~Mi Último Deseo~Me Está Gustando~Hasta Que Salga el Sol
+regional;00s10s|Calibre 50|Siempre Te Voy a Querer~El Amor No Fue Pa' Mí~Contigo
+regional;00s10s|Julión Álvarez|Te Hubieras Ido Antes~El Amor de Su Vida~Y Así Fue~Afuera Está Lloviendo~Ojos Verdes~Regalo de Dios
+regional;recent|Christian Nodal|Adiós Amor~Botella Tras Botella~No Te Contaron Mal~De Los Besos Que Te Di~Probablemente
+regional;recent|Carín León|Primera Cita~Según Quién~Que Vuelvas~La Boda del Huitlacoche~El Tóxico
+regional;recent|Peso Pluma|Ella Baila Sola~PRC~AMG~La Bebé~Rubicon
+regional;recent|Fuerza Regida|TQM~Bebe Dame~Sabor Fresa~Harley Quinn~Que Onda
+regional;recent|Grupo Frontera|No Se Va~Un x100to~Frágil~El Amor de Su Vida
+country;classic|Johnny Cash|Ring of Fire~I Walk the Line~Folsom Prison Blues~A Boy Named Sue~Jackson
+country;classic|Dolly Parton|Jolene~9 to 5~I Will Always Love You~Coat of Many Colors~Here You Come Again
+country;classic|Kenny Rogers|The Gambler~Lady~Lucille~Coward of the County~Through the Years
+country;classic|Willie Nelson|On the Road Again~Always on My Mind~Blue Eyes Crying in the Rain~Whiskey River
+country;classic|Waylon Jennings|Luckenbach, Texas (Back to the Basics of Love)~Mammas Don't Let Your Babies Grow Up to Be Cowboys~Good Hearted Woman
+country;classic|Patsy Cline|Crazy~I Fall to Pieces~Walkin' After Midnight
+country;classic|John Denver|Take Me Home, Country Roads~Rocky Mountain High~Annie's Song~Thank God I'm a Country Boy
+country;classic|Hank Williams|Hey, Good Lookin'~Your Cheatin' Heart~I'm So Lonesome I Could Cry
+country;80s90s|George Strait|Amarillo by Morning~Check Yes or No~All My Ex's Live in Texas~The Chair~I Cross My Heart~Carrying Your Love with Me~The Fireman
+country;80s90s|Garth Brooks|Friends in Low Places~The Dance~The Thunder Rolls~If Tomorrow Never Comes~Callin' Baton Rouge~Rodeo
+country;80s90s|Brooks & Dunn|Boot Scootin' Boogie~Neon Moon~My Maria~Brand New Man~Hard Workin' Man
+country;80s90s|Alan Jackson|Chattahoochee~Don't Rock the Jukebox~Livin' on Love
+country;80s90s|Shania Twain|Man! I Feel Like a Woman!~That Don't Impress Me Much~You're Still the One~Any Man of Mine~From This Moment On~Whose Bed Have Your Boots Been Under?
+country;80s90s|Tim McGraw|I Like It, I Love It~Don't Take the Girl~Something Like That~Just to See You Smile
+country;80s90s|Faith Hill|This Kiss~Breathe~Wild One
+country;80s90s|The Chicks|Wide Open Spaces~Cowboy Take Me Away~Ready to Run
+country;80s90s|Reba McEntire|Fancy~Is There Life Out There~The Night the Lights Went Out in Georgia~Does He Love You
+country;80s90s|Randy Travis|Forever and Ever, Amen~On the Other Hand~Deeper Than the Holler
+country;80s90s|Travis Tritt|It's a Great Day to Be Alive~Here's a Quarter (Call Someone Who Cares)~T-R-O-U-B-L-E
+country;00s10s|Carrie Underwood|Before He Cheats~Jesus, Take the Wheel~Cowboy Casanova~Good Girl
+country;00s10s|Brad Paisley|Whiskey Lullaby~Mud on the Tires~Ticks~She's Everything
+country;00s10s|Keith Urban|Somebody Like You~Blue Ain't Your Color~Days Go By~You'll Think of Me
+country;00s10s|Blake Shelton|Austin~God's Country~Honey Bee~God Gave Me You~Boys 'Round Here
+country;00s10s|Miranda Lambert|The House That Built Me~Gunpowder & Lead~Mama's Broken Heart~Kerosene
+country;00s10s|Luke Bryan|Country Girl (Shake It for Me)~Play It Again~Crash My Party~That's My Kind of Night
+country;00s10s|Jason Aldean|Dirt Road Anthem~She's Country~Big Green Tractor~My Kinda Party
+country;00s10s|Eric Church|Springsteen~Drink in My Hand~Smoke a Little Smoke~Talladega
+country;00s10s|Kenny Chesney|No Shoes, No Shirt, No Problems~American Kids~Summertime~When the Sun Goes Down
+country;00s10s|Zac Brown Band|Chicken Fried~Toes~Colder Weather~Knee Deep~Free
+country;00s10s|Chris Stapleton|Tennessee Whiskey~Broken Halos~Millionaire~Parachute
+country;recent|Luke Combs|Beautiful Crazy~When It Rains It Pours~Hurricane~Beer Never Broke My Heart~Fast Car
+country;recent|Morgan Wallen|Last Night~Whiskey Glasses~Wasted on You~You Proof~Sand in My Boots
+country;recent|Zach Bryan|Something in the Orange~I Remember Everything~Heading South~Dawns
+country;recent|Lainey Wilson|Heart Like a Truck~Things a Man Oughta Know~Watermelon Moonshine
