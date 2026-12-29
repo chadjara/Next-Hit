@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Next Hit · Song requests</title>
   <link rel="icon" href="/mark.png?v=3" type="image/png">
-  <link rel="stylesheet" href="/guest.css?v=5">
-  <script type="module" src="/guest.js?v=5"></script>
+  <link rel="stylesheet" href="/guest.css?v=6">
+  <script type="module" src="/guest.js?v=6"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -56,20 +56,42 @@
         <svg class="icon" aria-hidden="true"><use href="#refresh"/></svg><span>Try again</span>
       </button>
       <form id="form" hidden novalidate>
-        <div class="fields">
+        <div id="catalog-fields">
+          <label for="catalog-query">Find a song or artist</label>
+          <input id="catalog-query" type="search" maxlength="120" placeholder="Search songs or artists" autocomplete="off" enterkeyhint="search" aria-controls="catalog-results">
+          <div id="artist-scope" class="artist-scope" hidden>
+            <strong id="artist-scope-name"></strong>
+            <button class="text-action" id="clear-artist" type="button">Change artist</button>
+          </div>
+          <details id="advanced-search">
+            <summary>Advanced Search</summary>
+            <div class="fields advanced-fields">
+              <div><label for="advanced-artist">Artist</label><input id="advanced-artist" type="search" maxlength="120" placeholder="Artist name" autocomplete="off"></div>
+              <div><label for="advanced-title">Song title</label><input id="advanced-title" type="search" maxlength="150" placeholder="Title" autocomplete="off"></div>
+            </div>
+          </details>
+          <p id="catalog-status" class="catalog-status" role="status"></p>
+          <div id="catalog-results" aria-label="Search suggestions" hidden></div>
+          <div id="selected-song" class="selected-song" hidden>
+            <div><strong id="selected-title"></strong><span id="selected-artist"></span></div>
+            <button id="change-song" class="text-action" type="button">Change</button>
+          </div>
+        </div>
+        <button class="text-action manual-toggle" id="manual-toggle" type="button" aria-expanded="false">Can't find your song? Enter it manually</button>
+        <div id="manual-fields" class="fields" hidden>
           <div>
             <label for="song-title">Song title</label>
-            <input id="song-title" type="text" required maxlength="150" enterkeyhint="next" placeholder="e.g. Get Lucky" aria-errormessage="form-error">
+            <input id="song-title" type="text" maxlength="150" enterkeyhint="next" placeholder="Song title" aria-errormessage="form-error">
           </div>
           <div>
             <label for="song-artist">Artist <span class="optional">Optional</span></label>
-            <input id="song-artist" type="text" maxlength="120" enterkeyhint="send" placeholder="e.g. Daft Punk" aria-errormessage="form-error">
+            <input id="song-artist" type="text" maxlength="120" enterkeyhint="send" placeholder="Artist name" aria-errormessage="form-error">
           </div>
         </div>
         <p id="form-error" class="error" role="alert" hidden></p>
         <button id="send" type="submit">
           <svg class="icon" aria-hidden="true"><use href="#send-icon"/></svg>
-          <span>Send Request</span>
+          <span>Request Song</span>
         </button>
       </form>
       <button id="another" type="button" hidden>

@@ -9,3 +9,7 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 *.p8
+# Generated music catalog assets, not the pinned compressed source snapshot.
+backend/public/catalog/
+backend/catalog/__pycache__/
+.local-home/

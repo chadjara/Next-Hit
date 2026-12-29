@@ -1,0 +1,56 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, writeFileSync, existsSync, createWriteStream, statSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { fold, words, shardKey } from '../public/catalog-search.js';
+import { containsLink } from '../public/song-text.js';
+import { cleanText } from '../src/validation.mjs';
+const [file, root, exportCSV] = process.argv.slice(2);
+if (!file || !root || existsSync(root)) throw new Error('Usage: build.mjs catalog.sqlite NEW-output-directory [export.csv]');
+const db = new DatabaseSync(file, { readOnly: true });
+const stop = new Set(['the','a','an','de','del','la','el','las','los','un','una','and','y']);
+const keys = value => {
+  const all = words(value).filter(t => /^[a-z0-9]{2}/.test(t));
+  const filtered = all.filter(t => !stop.has(t));
+  return new Set((filtered.length ? filtered : all).map(t => t.slice(0,2)));
+};
+const artists = new Map(db.prepare('SELECT key,name FROM artist_roster').all().map(({key,name})=>[key,{id:createHash('sha256').update(key).digest('hex').slice(0,24),name,rows:[]} ]));
+const search = new Map(), lookup = new Map(), ai = new Map();
+const add = (map,key,row) => { if (!map.has(key)) map.set(key,[]); map.get(key).push(row); };
+let count = 0, excluded = 0;
+const csv = exportCSV ? createWriteStream(exportCSV,{encoding:'utf8',flags:'wx'}) : null;
+function csvEscape(x) {
+  // CSV backup safe to open in a spreadsheet, not used for serving data.
+  let v = String(x); if (/^[=+\-@\t\r]/.test(v)) v = "'"+v;
+  return '"'+v.replaceAll('"','""')+'"';
+}
+if(csv)csv.write('recording_id,song_title,artist\n');
+for (const entry of db.prepare('SELECT id,title,artist,groups_json FROM recordings ORDER BY artist_key,title_key,id').iterate()) {
+  let title,artist;
+  try { title=cleanText(entry.title,150,'song title');artist=cleanText(entry.artist,120,'artist name'); } catch { excluded++; continue; }
+  if(!title || !artist || containsLink(title) || containsLink(artist)){excluded++;continue;}
+  const row=[entry.id,title,artist]; count++;
+  add(lookup,entry.id.slice(0,3),row);
+  const groups=JSON.parse(entry.groups_json);
+  const allKeys=new Set([...keys(title),...keys(artist)]);
+  for(const group of groups){const item=artists.get(group);if(item){item.rows.push(row);for(const k of keys(item.name))allKeys.add(k);}}
+  for(const k of allKeys)add(search,k,row);
+  if(csv) await new Promise((resolve,reject)=>{if(csv.write(row.map(csvEscape).join(',')+'\n'))resolve();else csv.once('drain',resolve).once('error',reject);});
+}
+if(csv)await new Promise((resolve,reject)=>csv.end(resolve).once('error',reject));
+for(const item of artists.values())if(item.rows.length){for(const k of keys(item.name))add(ai,k,[item.id,item.name]);}
+let files=0, totalBytes=0, maxSearch=0,maxLookup=0,maxArtist=0;
+function save(dir,key,rows,max){
+  const data=JSON.stringify(rows);const bytes=Buffer.byteLength(data);
+  if(bytes>max)throw Error('Oversized catalog shard: '+dir+'/'+key+' ('+bytes+')');
+  mkdirSync(join(root,dir),{recursive:true});writeFileSync(join(root,dir,key+'.json'),data);files++;totalBytes+=bytes;return bytes;
+}
+for(const [key,rows] of search)maxSearch=Math.max(maxSearch,save('search',key,rows,8*1024*1024));
+for(const [key,rows] of lookup)maxLookup=Math.max(maxLookup,save('lookup',key,rows,230_000));
+for(const [key,rows] of ai)save('artist-index',key,rows,400_000);
+for(const item of artists.values())if(item.rows.length)maxArtist=Math.max(maxArtist,save('artists',item.id,item.rows,4*1024*1024));
+const represented=[...artists.values()].filter(x=>x.rows.length);
+save('artist-directory','all',represented.map(x=>[x.id,x.name]),400_000);
+const manifest={source:'MusicBrainz canonical 2026-12-17',license:'CC0',recordings:count,artists:represented.length,excluded,files:files+1,totalBytes,maxSearch,maxLookup,maxArtist,coverage:'Curated multilingual artist roster; not all songs or a definitive popularity ranking.',dataset:'https://musicbrainz.org/doc/Canonical_MusicBrainz_data'};
+if(files+1>19500)throw Error('Free tier file limit would be exceeded');
+mkdirSync(root,{recursive:true});writeFileSync(join(root,'manifest.json'),JSON.stringify(manifest,null,2));console.log(JSON.stringify(manifest));

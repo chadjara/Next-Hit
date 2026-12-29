@@ -58,13 +58,18 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     await returning.close();
     await page.getByRole("button", { name: "Check again" }).click();
     await page.getByRole("heading", { name: "Request a song" }).waitFor();
-    const send = page.getByRole("button", { name: "Send Request" });
-    const title = page.getByLabel("Song title");
-    const artist = page.getByLabel("Artist");
+    const send = page.getByRole("button", { name: "Request Song" });
+    const title = page.locator("#song-title");
+    const artist = page.locator("#song-artist");
     assert.equal(await page.locator(".footnote, #link-fields, input[type=url]").count(), 0);
     assert.equal(await page.getByText(/the DJ decides what plays/i).count(), 0);
-    assert.deepEqual(await page.locator("#form input").evaluateAll(inputs => inputs.map(input => input.id)),
-      ["song-title", "song-artist"]);
+    assert.ok(await page.getByLabel("Find a song or artist").isVisible());
+    assert.equal(await title.isVisible(), false);
+        assert.equal(await page.getByText("Advanced Search").isVisible(), true);
+    await page.getByText("Advanced Search").click();
+    assert.ok(await page.locator("#advanced-artist").isVisible());
+    await page.getByText("Advanced Search").click();
+    await page.getByRole("button", { name: /Enter it manually/ }).click();
     assert.ok((await send.boundingBox()).height >= 44);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.NEXT_HIT_GUEST_SCREENSHOT) await page.screenshot({ path: process.env.NEXT_HIT_GUEST_SCREENSHOT, fullPage: true });
@@ -107,6 +112,7 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     assert.deepEqual(submissions[0], submissions[1]);
 
     await page.getByRole("button", { name: "Request another song" }).click();
+    await page.getByRole("button", { name: /Enter it manually/ }).click();
     assert.equal(await title.inputValue(), "");
     assert.equal(await artist.inputValue(), "");
     await title.fill("September");
@@ -118,6 +124,7 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     assert.equal(queue.event.requestCount, 2);
     assert.ok(queue.songs.some(song => song.title === "September" && song.artist === "Earth, Wind & Fire"));
     await page.getByRole("button", { name: "Request another song" }).click();
+    await page.getByRole("button", { name: /Enter it manually/ }).click();
     await api(`events/${draft.id}/close`, "POST", undefined, token);
     await title.fill("Around the World");
     await send.click();
@@ -134,10 +141,36 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
     assert.equal((await api(`events/${draft.id}/queue`, "GET", undefined, token)).event.requestCount, 3);
+    // Real catalog entries: selecting the same track twice groups count, including
+    // a variant in the search text. This doesn't require an external music API.
+    await page.getByRole("button", { name: "Request another song" }).click();
+    const search = page.getByLabel("Find a song or artist");
+    await search.fill("Michael Jackson");
+    await page.getByRole("button", { name: /Michael Jackson Artist · choose/ }).first().click();
+    await search.fill("Billie Jean");
+    await page.getByRole("button", { name: /^Billie Jean Michael Jackson$/i }).first().click();
+    await send.click();
+    await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    await page.getByRole("button", { name: "Request another song" }).click();
+    await search.fill("Billie Jea");
+    await page.getByRole("button", { name: /^Billie Jean Michael Jackson$/i }).first().click();
+    await send.click();
+    await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    const grouped = await api(`events/${draft.id}/queue`, "GET", undefined, token);
+    assert.equal(grouped.songs.find(s=>s.title==="Billie Jean"&&s.artist==="Michael Jackson").count,2);
+    await page.getByRole("button", { name: "Request another song" }).click();
+    await search.fill("Selena");
+    await page.getByRole("button", { name: /^Selena Artist · choose/ }).first().click();
+    await search.fill("Bidi Bidi Bom Bom");
+    await page.getByRole("button", { name: /Bidi Bidi Bom Bom Selena/i }).first().click();
+    await send.click();
+    await page.getByRole("heading", { name: "Request sent" }).waitFor();
+    assert.ok((await api(`events/${draft.id}/queue`, "GET", undefined, token)).songs.some(s=>/bidi bidi bom bom/i.test(s.title)));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await api(`events/${draft.id}`, "DELETE", undefined, token);
     await page.reload();
     await page.getByRole("heading", { name: "Requests are closed" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Send Request" }).isVisible(), false);
+    assert.equal(await page.getByRole("button", { name: "Request Song" }).isVisible(), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

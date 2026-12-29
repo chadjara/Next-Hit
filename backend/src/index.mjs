@@ -1,3 +1,4 @@
+import { resolveCatalogSelection } from "./catalog.mjs";
 import { emailAccount, appleAccount, removeAccount, registerAccount, confirmAccount, resendConfirmation, sendDueConfirmations } from "./accounts.mjs";
 import { edgeAttempt } from "./limits.mjs";
 import { cleanup, djProfile, Store } from "./store.mjs";
@@ -36,7 +37,7 @@ const noData = () => json({ ok: true });
 async function guestPage(env, request, path) {
   if (!["GET", "HEAD"].includes(request.method)) throw wrongMethod("GET, HEAD");
   const page = path === "/" || /^\/r\/[^/]+\/?$/.test(path);
-  if (!page && !["/guest.css", "/guest.js", "/song-text.js", "/mark.png"].includes(path)) throw notFound();
+  if (!page && !["/guest.css", "/guest.js", "/song-text.js", "/catalog-search.js", "/mark.png"].includes(path)) throw notFound();
   const assetURL = new URL(request.url);
   if (page) assetURL.pathname = "/guest.html";
   assetURL.search = "";
@@ -51,7 +52,7 @@ async function guestAPI(store, request, env, ctx, code) {
   if (!guestToken.test(code)) throw notFound();
   if (request.method === "GET") return json(await store.guest(code));
   if (request.method !== "POST") throw wrongMethod("GET, POST");
-  const result = await store.submit(code, await input(request));
+  const result = await store.submit(code, await resolveCatalogSelection(env, request, await input(request)));
   if (result.eventID && pushEnabled(env)) {
     ctx.waitUntil(queueAlert(env, result.eventID, store.now).catch(() => console.warn("Could not queue a request alert")));
   }

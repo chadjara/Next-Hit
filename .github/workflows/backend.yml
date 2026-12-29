@@ -33,7 +33,10 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: npm test
+      - run: npm test && node --test test/catalog.test.mjs
+      - name: Build pinned music metadata snapshot
+        if: inputs.verification_only != true
+        run: bash catalog/prepare.sh
       - name: Check existing service and run requested deployment or verification
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

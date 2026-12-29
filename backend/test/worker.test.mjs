@@ -1006,3 +1006,46 @@ test("synthetic SQL and markup-like text stays literal and accounts remain isola
   assert.equal((await dj(eventAction(evt.body,"queue"),"GET",null,accounts[1])).status,404);
   assert.equal((await dj("events","GET",null,accounts[1])).body.events.length,0);
 });
+
+test("catalog selection validates UUID against bounded static asset, keeps manual submission and queues isolated", async () => {
+  async function fixtureAccount(label, ip) {
+    const email=label+"-"+crypto.randomUUID()+"@example.test", key=randomToken();
+    await db.prepare("INSERT INTO djs (id,email,access_hash) VALUES (?,?,?)")
+      .bind(crypto.randomUUID(),email,await accessHash(secret,"pilot",key)).run();
+    const login=await call("/api/dj/sign-in",{method:"POST",body:{email,accessKey:key},ip});
+    assert.equal(login.status,200);
+    return login.body.token;
+  }
+  const owner=await fixtureAccount("catalog-owner","192.0.2.190");
+  const other=await fixtureAccount("catalog-other","198.51.100.190");
+  const create = await dj("events", "POST", { name: "Catalog security fixture", duration: 24 }, owner);
+  assert.equal(create.status, 201);
+  const event = create.body;
+  await dj(eventAction(event, "open"), "POST", null, owner);
+  const id="abcdef00-1234-4abc-8abc-012345678901";
+  const originalAssets=env.ASSETS;
+  env.ASSETS={fetch:async request=>{
+    assert.equal(new URL(request.url).pathname,"/catalog/20261217/lookup/abc.json");
+    return new Response(JSON.stringify([[id,"Canción de prueba","Catalog Test Artist"]]));
+  }};
+  try {
+    const code=codeFor(event);
+    assert.equal((await guest(code,{catalogId:"../abc"}, "198.51.100.191")).status,400);
+    assert.equal((await guest(code,{catalogId:id,title:"Forged"}, "198.51.100.191")).status,400);
+    assert.equal((await guest(code,{catalogId:"abcdef00-1234-4abc-8abc-012345678902"},"198.51.100.191")).status,400);
+    assert.equal((await guest(code,{catalogId:id},"198.51.100.191")).status,201);
+    assert.equal((await guest(code,{catalogId:id},"192.0.2.192")).status,201);
+    const queue=await dj(eventAction(event,"queue"),"GET",null,owner);
+    assert.equal(queue.body.songs.length,1);
+    assert.equal(queue.body.songs[0].title,"Canción de prueba");
+    assert.equal(queue.body.songs[0].count,2);
+    assert.equal((await dj(eventAction(event,"queue"),"GET",null,other)).status,404);
+    // Bound SQL values and display text never change database schema.
+    const manual=await guest(code,{title:"Robert'); DROP TABLE songs; --",artist:"Manual artist"},"198.51.101.193");
+    assert.equal(manual.status,201);
+    const safe=await dj(eventAction(event,"queue"),"GET",null,owner);
+    assert.equal(safe.body.songs.length,2);
+    assert.ok(safe.body.songs.some(s=>s.title.includes("DROP TABLE")));
+    await dj(`events/${event.id}`,"DELETE",null,owner);
+  } finally { env.ASSETS=originalAssets; }
+});

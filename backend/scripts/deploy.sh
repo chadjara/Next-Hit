@@ -68,6 +68,7 @@ if [[ "${VERIFICATION_ONLY:-false}" == true ]]; then
   exit 0
 fi
 
+test -s public/catalog/20261217/manifest.json || { echo "Music catalog assets missing; run bash catalog/prepare.sh." >&2; exit 1; }
 npx --no-install wrangler d1 time-travel info DB --config "$config" --json > /dev/null
 printf 'Verified D1 point-in-time recovery before migration at %s\n' "$(date -u +%FT%TZ)"
 npx --no-install wrangler d1 migrations apply DB --remote --config "$config"
