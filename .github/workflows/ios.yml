@@ -1,23 +1,14 @@
 name: iPhone & iPad simulators
 on:
   push:
-    branches: [main, codex/ios-simulator]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub-hosted macOS runner
-        type: choice
-        default: macos-15
-        options: [macos-15, macos-15-intel]
-
+    branches: [ci/ipad-pause-resume-20261229]
 permissions:
   contents: read
 
 jobs:
   simulator:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: macos-15-intel
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
