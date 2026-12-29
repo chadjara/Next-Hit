@@ -31,6 +31,7 @@ final class AppState: ObservableObject {
     @Published private(set) var starting = true
     @Published private(set) var restoreError: String?
     @Published var path: [String] = []
+    @Published private(set) var lastDeletedEventID: String?
 
     let api: NextHitAPI
     private(set) var token: String?
@@ -153,6 +154,11 @@ final class AppState: ObservableObject {
         }
     }
 
+    func eventDeleted(_ eventID: String) {
+        lastDeletedEventID = eventID
+        if path.last == eventID { path.removeLast() }
+    }
+
     func openAlert(_ eventID: String?) {
         guard let destination = AlertPresentation.destination(eventID, signedIn: profile != nil) else { return }
         if path.last != destination { path = [destination] }
@@ -168,6 +174,7 @@ final class AppState: ObservableObject {
 
     private func clearSession() {
         path = []
+        lastDeletedEventID = nil
         token = nil
         profile = nil
         uploadedDevice = nil
@@ -258,6 +265,27 @@ final class QueueModel: ObservableObject {
             await refresh(using: app, afterMutation: true)
         } catch {
             app.handleAuthError(error)
+            if (error as? APIError)?.status == 404 { expire() }
+            else { failure = error.localizedDescription }
+        }
+    }
+
+    func deleteEvent(using app: AppState) async {
+        guard !saving, !unavailable, event != nil else { return }
+        revision += 1
+        loading = false
+        saving = true
+        failure = nil
+        defer { saving = false }
+        do {
+            let session = try app.requireToken()
+            try await app.api.deleteEvent(token: session, eventID: eventID)
+            guard app.token == session else { return }
+            expire()
+            app.eventDeleted(eventID)
+        } catch {
+            app.handleAuthError(error)
+            // A stale or already deleted event is not a confirmed deletion.
             if (error as? APIError)?.status == 404 { expire() }
             else { failure = error.localizedDescription }
         }

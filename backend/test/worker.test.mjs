@@ -392,6 +392,71 @@ test("pause and explicit resume preserve QR, queue, capacity, ownership and orig
   }
 });
 
+test("owner-only event deletion cascades and does not reset hourly creation budget", async () => {
+  const anchor = now;
+  const key = randomToken();
+  const id = crypto.randomUUID();
+  const email = "delete-event-fixture@example.invalid";
+  await db.prepare("INSERT INTO djs (id,email,access_hash,last_active_at) VALUES (?,?,?,?)")
+    .bind(id,email,await accessHash(secret,"pilot",key),now).run();
+  const signed = await dj("sign-in", "POST", {email,accessKey:key});
+  assert.equal(signed.status,200);
+  const owner=signed.body.token;
+  const create=async name=>await dj("events","POST",{name},owner);
+  const remove=async event=>dj("events/"+event.id,"DELETE",null,owner);
+  try {
+    const draft=(await create("Draft to delete")).body;
+    const kept=(await create("Keep the other event")).body;
+    const target=(await create("Live to delete")).body;
+    const code=codeFor(target);
+    const path="events/"+target.id;
+    assert.equal((await dj(path+"/open","POST",null,owner)).status,200);
+    assert.equal((await guest(code,{title:"Synthetic deletion test"},"192.0.2.90")).status,201);
+    const song=(await dj(path+"/queue","GET",null,owner)).body.songs[0];
+    assert.ok(song);
+    await db.prepare("INSERT INTO alert_outbox(event_id,pending,due_at) VALUES (?,?,?)").bind(target.id,1,now).run();
+
+    // Non-owner, malformed, anonymous, and GET cannot delete.
+    assert.equal((await dj(path,"DELETE",null,b)).status,404);
+    assert.equal((await call("/api/dj/"+path,{method:"DELETE"})).status,401);
+    assert.equal((await dj("events/not-a-uuid","DELETE",null,owner)).status,404);
+    assert.equal((await dj(path,"GET",null,owner)).status,405);
+    assert.equal((await guest(code)).body.state,"open");
+
+    assert.equal((await dj(path+"/close","POST",null,owner)).status,200);
+    assert.equal((await remove(target)).status,200);
+    assert.equal((await remove(target)).status,404);
+    assert.deepEqual((await guest(code)).body,{name:null,state:"closed"});
+    assert.equal((await guest(code,{title:"Cannot send"})).status,410);
+    assert.equal((await dj(path+"/resume","POST",null,owner)).status,404);
+    assert.equal((await dj(path+"/queue","GET",null,owner)).status,404);
+    for (const [table,column] of [["events","id"],["songs","event_id"],["requests","event_id"],["alert_outbox","event_id"]]) {
+      assert.equal(await db.prepare(`SELECT 1 FROM ${table} WHERE ${column}=?`).bind(target.id).first(),null);
+    }
+    assert.equal((await remove(draft)).status,200);
+    assert.deepEqual((await guest(codeFor(draft))).body,{name:null,state:"closed"});
+    assert.deepEqual((await dj("events","GET",null,owner)).body.events.map(e=>e.id),[kept.id]);
+    assert.equal((await guest(codeFor(kept))).body.state,"draft");
+
+    // Deleting and recreating must not bypass the original rolling hourly cap.
+    for(let i=0;i<12;i++){
+      const r=await create("Deleted event "+i);
+      assert.equal(r.status,201);
+      assert.equal((await remove(r.body)).status,200);
+    }
+    assert.equal((await create("Budget reached")).status,429);
+    now=anchor+hr;
+    const newEvent=await create("New rolling hour");
+    assert.equal(newEvent.status,201);
+    await worker.scheduled({scheduledTime:now},env);
+    const count=await db.prepare("SELECT COUNT(*) AS count FROM event_creation_budget WHERE dj_id=?").bind(id).first();
+    assert.equal(count.count,1);
+  } finally {
+    now=anchor;
+    await db.prepare("DELETE FROM djs WHERE id=?").bind(id).run();
+  }
+});
+
 test("long draft starts its timer only when opened, rejects unsupported windows and preserves legacy rows", async () => {
   const anchor = now;
   for (const duration of [0, -1, 49, 241, 264, 240.5, "240"]) {

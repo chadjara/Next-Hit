@@ -53,6 +53,9 @@ struct EventsView: View {
                     }
                 }
             }
+            .onChange(of: app.lastDeletedEventID) { _, removed in
+                if let removed { arrange(events.filter { $0.id != removed }) }
+            }
             .onChange(of: app.profile?.pendingConfirmation) { _, pending in
                 if sheet == .confirm, pending == nil { sheet = nil }
             }

@@ -140,6 +140,10 @@ struct NextHitAPI {
         try await request("events/\(eventID)/resume", method: "POST", token: token)
     }
 
+    func deleteEvent(token: String, eventID: String) async throws {
+        let _: Confirmation = try await request("events/\(eventID)", method: "DELETE", token: token)
+    }
+
     func override(token: String, eventID: String, mode: AlertMode?) async throws -> EventSummary {
         let selection: Any = mode.map { $0.rawValue as Any } ?? NSNull()
         return try await request("events/\(eventID)/alerts", method: "PATCH", token: token, body: ["alerts": selection])

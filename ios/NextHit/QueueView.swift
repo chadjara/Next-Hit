@@ -9,6 +9,7 @@ struct QueueScreen: View {
     @State private var appeared = false
     @State private var sheet: Panel?
     @State private var confirmingPause = false
+    @State private var confirmingDelete = false
     @State private var confirmingOpen = false
     @State private var openAfterSharing = false
     @State private var pushRevision = 0
@@ -43,7 +44,7 @@ struct QueueScreen: View {
         Group {
             if model.unavailable {
                 ContentUnavailableView("Event unavailable", systemImage: "calendar.badge.clock",
-                                       description: Text("The request window may have ended."))
+                                       description: Text("The event was deleted or the request window ended."))
             } else if let event = model.event {
                 QueueContent(event: event, contents: model.contents, lastUpdate: model.lastUpdate,
                              stale: model.stale, failure: model.failure, saving: model.saving,
@@ -52,7 +53,8 @@ struct QueueScreen: View {
                                  model.markRead(song.id)
                                  sheet = .song(song.id)
                              }, onMark: mark, onAlerts: { sheet = .alerts },
-                             onPause: { confirmingPause = true }, onResume: resume)
+                             onPause: { confirmingPause = true }, onResume: resume,
+                             onDelete: { confirmingDelete = true })
             } else if model.stale {
                 VStack(spacing: 18) {
                     Image(systemName: "wifi.exclamationmark").font(.largeTitle)
@@ -114,6 +116,14 @@ struct QueueScreen: View {
             if let cutoff = model.event?.closesAt {
                 Text("Guests can’t send songs while paused. Resume any time before \(cutoff.cutoffLabel). The QR code and expiration stay the same.")
             }
+        }
+        .alert("Delete event permanently?", isPresented: $confirmingDelete, presenting: model.event) { _ in
+            Button("Delete Event", role: .destructive) {
+                Task { await model.deleteEvent(using: app) }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { event in
+            Text(event.deletionWarning)
         }
         .sheet(item: $sheet, onDismiss: {
             if openAfterSharing && model.event?.state == .draft { confirmingOpen = true }
@@ -241,6 +251,7 @@ struct QueueContent: View {
     var onAlerts: () -> Void = {}
     var onPause: () -> Void = {}
     var onResume: () -> Void = {}
+    var onDelete: () -> Void = {}
     @State private var filter = QueueFilter.all
     @Environment(\.dynamicTypeSize) private var size
 
@@ -284,6 +295,8 @@ struct QueueContent: View {
                         Divider()
                         Button("Resume Requests", systemImage: "play") { onResume() }
                     }
+                    Divider()
+                    Button("Delete Event", systemImage: "trash", role: .destructive) { onDelete() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .frame(minWidth: 44, minHeight: 44)

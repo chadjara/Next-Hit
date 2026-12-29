@@ -102,6 +102,14 @@ async function djAPI(store, request, route) {
     throw wrongMethod("GET, POST");
   }
 
+  const deletion = /^events\/([^/]+)$/.exec(route);
+  if (deletion) {
+    if (!uuid.test(deletion[1])) throw notFound();
+    if (method !== "DELETE") throw wrongMethod("DELETE");
+    await store.deleteEvent(dj, deletion[1]);
+    return noData();
+  }
+
   const [, eventID, action, songID] = /^events\/([^/]+)\/(queue|open|close|resume|alerts|songs)(?:\/([^/]+))?$/.exec(route) ?? [];
   if (!eventID || !uuid.test(eventID) || Boolean(songID) !== (action === "songs")) throw notFound();
   if (action === "queue" && method === "GET") return json(await store.queue(dj, eventID));

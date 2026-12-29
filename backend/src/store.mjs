@@ -228,7 +228,7 @@ export class Store {
       INSERT INTO events (id, dj_id, guest_token, name, duration, created_at, extended_duration)
       SELECT ?1, d.id, ?2, ?3, ?4, ?5, ?11 FROM djs d
       WHERE d.id=?6 AND ${accountDeadline}>?5
-        AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND created_at>?7)<15
+        AND (SELECT COUNT(*) FROM event_creation_budget WHERE dj_id=d.id AND created_at>?7)<15
         AND (SELECT COUNT(*) FROM events WHERE dj_id=d.id AND
           (expires_at>?5 OR (expires_at IS NULL AND created_at>?8))) <
           CASE WHEN d.verification_deadline IS NULL THEN ?9 ELSE ?10 END
@@ -283,6 +283,22 @@ export class Store {
       throw missing();
     }
     return asEvent(row, this.origin, this.now);
+  }
+
+  // Explicit deletion is owner-only. A single SQL statement checks the active
+  // account/session and cascades to all requests, songs and queued alerts.
+  async deleteEvent(dj, eventID) {
+    const now = this.now;
+    const row = await this.query(`
+      DELETE FROM events
+      WHERE id = ?1 AND dj_id = ?2 AND EXISTS (
+        SELECT 1 FROM djs d JOIN sessions s ON s.dj_id = d.id
+        WHERE d.id = events.dj_id AND s.id = ?3
+          AND s.expires_at > ?4 AND ${accountDeadline} > ?4
+      )
+      RETURNING id
+    `, eventID, dj.id, dj.session_id, now).first();
+    if (!row) throw missing();
   }
 
   async override(dj, eventID, preference) {
@@ -370,6 +386,7 @@ export async function cleanup(db, now) {
     db.prepare("DELETE FROM events WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM events WHERE expires_at IS NULL AND created_at <= ?").bind(now-draftLifetime),
     db.prepare("DELETE FROM daily_limits WHERE day < ?").bind(Math.floor(now/day)),
+    db.prepare("DELETE FROM event_creation_budget WHERE created_at <= ?").bind(now-hour),
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM login_limits WHERE bucket < ?").bind(Math.floor(now / (10 * minute)))
   ]);

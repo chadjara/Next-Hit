@@ -14,6 +14,31 @@ final class NextHitTests: XCTestCase {
         XCTAssertEqual(event.durationLabel, "10 days")
     }
 
+    func testDeleteWarningNamesEventAndIsExplicitlyPermanent() {
+        let event = EventSummary(id: "sample", name: "Reception", duration: 24, state: .draft,
+                                 closesAt: nil, guestURL: URL(string: "https://next-hit.test/r/example")!,
+                                 alerts: nil, requestCount: 0)
+        XCTAssertTrue(event.deletionWarning.contains("Reception"))
+        XCTAssertTrue(event.deletionWarning.contains("permanently deleted"))
+        XCTAssertTrue(event.deletionWarning.contains("can’t be undone"))
+        XCTAssertTrue(event.deletionWarning.contains("QR code and guest link will stop working"))
+    }
+
+    func testDeleteEventSendsAuthenticatedDeleteAndPropagatesFailure() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [EventDeletionStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = NextHitAPI(origin: URL(string: "https://delete-event.test")!, session: session)
+        try await api.deleteEvent(token: "fixture-token", eventID: "owned-event")
+        do {
+            try await api.deleteEvent(token: "fixture-token", eventID: "missing-event")
+            XCTFail("A failed deletion must not be treated as successful.")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 404)
+        }
+    }
+
     func testPausedStateRemainsCompatibleWithEarlierBuilds() throws {
         let state = try JSONDecoder().decode(EventPhase.self, from: Data(#""closed""#.utf8))
         XCTAssertEqual(state, .closed)
@@ -116,6 +141,27 @@ final class NextHitTests: XCTestCase {
         XCTAssertEqual(AlertPresentation.decide(eventID: visible, visibleEventID: nil, signedIn: true), .banner)
         XCTAssertEqual(AlertPresentation.decide(eventID: visible, visibleEventID: nil, signedIn: false), .ignore)
     }
+}
+
+// Restricted to the synthetic test host; never sends a live request.
+private final class EventDeletionStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "delete-event.test"
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        XCTAssertEqual(request.httpMethod, "DELETE")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
+        XCTAssertTrue(url.path == "/api/dj/events/owned-event" || url.path == "/api/dj/events/missing-event")
+        let success = url.lastPathComponent == "owned-event"
+        let response = HTTPURLResponse(url: url, statusCode: success ? 200 : 404,
+                                       httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((success ? #"{"ok":true}"# : #"{"message":"Event unavailable."}"#).utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 #if canImport(SwiftUI) && canImport(UIKit)

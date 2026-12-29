@@ -87,6 +87,9 @@ struct EventSummary: Decodable, Identifiable {
     let alerts: AlertMode?
     let requestCount: Int
 
+    var deletionWarning: String {
+        "“\(name)” and all its song requests will be permanently deleted. Its QR code and guest link will stop working. This can’t be undone. Export songs you want to keep first."
+    }
     var durationLabel: String { RequestWindow.label(duration) }
     var requestLabel: String { requestCount == 1 ? "1 request" : "\(requestCount) requests" }
 }

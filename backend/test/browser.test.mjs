@@ -134,6 +134,10 @@ test("small iPhone guest flow accepts song text and preserves draft, retry and p
     await send.click();
     await page.getByRole("heading", { name: "Request sent" }).waitFor();
     assert.equal((await api(`events/${draft.id}/queue`, "GET", undefined, token)).event.requestCount, 3);
+    await api(`events/${draft.id}`, "DELETE", undefined, token);
+    await page.reload();
+    await page.getByRole("heading", { name: "Requests are closed" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Send Request" }).isVisible(), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
