@@ -126,9 +126,14 @@ import PDFKit
 final class NextHitScreenTests: XCTestCase {
     @MainActor
     func testUniversalDeviceMetadataAndAdaptiveWidths() throws {
-        let families = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [Int])
+        // Bundle.object(forInfoDictionaryKey:) resolves device-qualified keys
+        // for the current device, so read the actual packaged plist instead.
+        let plistURL = Bundle.main.bundleURL.appendingPathComponent("Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        let metadata = try XCTUnwrap(PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any])
+        let families = try XCTUnwrap(metadata["UIDeviceFamily"] as? [Int])
         XCTAssertEqual(Set(families), Set([1, 2]))
-        let orientations = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations~ipad") as? [String])
+        let orientations = try XCTUnwrap(metadata["UISupportedInterfaceOrientations~ipad"] as? [String])
         XCTAssertEqual(Set(orientations), Set([
             "UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
             "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"
