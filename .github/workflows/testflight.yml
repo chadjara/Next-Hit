@@ -1,29 +1,30 @@
 name: Upload to internal TestFlight
 on:
-  workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub-hosted macOS runner
-        type: choice
-        default: macos-26
-        options: [macos-26, macos-26-intel]
-
+  push:
+    branches: [release/testflight-ipad-pause-20261229]
 permissions:
   contents: read
-
 concurrency:
   group: next-hit-testflight
-
+  cancel-in-progress: false
 jobs:
   upload:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 35
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/release/testflight-ipad-pause-20261229'
+    runs-on: macos-26-intel
+    timeout-minutes: 70
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Archive, sign, and upload
+          fetch-depth: 2
+      - name: Verify reviewed source
+        run: |
+          test "$(git rev-parse HEAD^)" = "b0c8c08b227f49cc1cbd908c0f6113e7ecb351a1"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/testflight.yml ios/verify-and-upload-universal.sh)"
+      - name: Build and test Next Hit on iPhone and iPad
+        shell: bash
+        run: bash ios/test-simulators.sh
+      - name: Archive, verify and upload signed IPA
         env:
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
@@ -31,6 +32,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          NEXT_HIT_API_ORIGIN: ${{ vars.NEXT_HIT_API_ORIGIN || 'https://nexthit.cjaratech.com' }}
+          NEXT_HIT_API_ORIGIN: 'https://nexthit.cjaratech.com'
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-        run: bash ios/testflight.sh
+        run: bash ios/verify-and-upload-universal.sh
