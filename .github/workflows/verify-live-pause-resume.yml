@@ -1,0 +1,63 @@
+name: Verify live Next Hit pause and resume
+on:
+  push:
+    branches: [verify/live-pause-resume-20261229]
+    paths: [.github/workflows/verify-live-pause-resume.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'chadjara/Next-Hit' && github.event.repository.private == false && github.ref == 'refs/heads/verify/live-pause-resume-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify existing deployment using one synthetic account
+        shell: bash
+        run: |
+          # Only an isolated synthetic account and its event are touched. No email requested.
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {randomUUID,randomBytes} from 'node:crypto';
+          const origin='https://nexthit.cjaratech.com';
+          const asset=await fetch(origin+'/',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.equal(asset.status,200);
+          assert.match(await asset.text(),/guest\.js\?v=5/);
+          const email='pause-check-'+randomUUID()+'@example.invalid';
+          const password=randomBytes(24).toString('base64url');
+          async function req(path,method,body,token,expected) {
+           const r=await fetch(origin+'/api/'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)});
+           const data=await r.json();
+           assert.equal(r.status,expected,'Unexpected status for '+path);
+           return data;
+          }
+          const account=await req('dj/account/register','POST',{email,password},null,201);
+          try {
+           const draft=await req('dj/events','POST',{name:'Synthetic pause and resume check',duration:240},account.token,201);
+           assert.equal(draft.duration,240); assert.equal(draft.closesAt,null);
+           const before=Date.now();
+           const opened=await req('dj/events/'+draft.id+'/open','POST',{},account.token,200);
+           assert.equal(opened.duration,240); assert.ok(Math.abs(Date.parse(opened.closesAt)-before-240*3600000)<30000);
+           const link=new URL(draft.guestURL);
+           assert.equal(link.origin,origin);
+           await req('guest/'+link.pathname.split('/').at(-1),'POST',{title:'Synthetic check',submissionId:randomUUID()},null,201);
+           const path='dj/events/'+draft.id;
+           const guestPath='guest/'+link.pathname.split('/').at(-1);
+           const paused=await req(path+'/close','POST',{},account.token,200);
+           assert.equal(paused.state,'closed'); assert.equal(paused.guestURL,opened.guestURL); assert.equal(paused.closesAt,opened.closesAt);
+           assert.equal((await req(guestPath,'GET',undefined,null,200)).state,'paused');
+           assert.equal((await req(guestPath,'POST',{title:'Synthetic blocked',submissionId:randomUUID()},null,409)).code,'paused');
+           assert.equal((await req(path+'/queue','GET',undefined,account.token,200)).songs.length,1);
+           const resumed=await req(path+'/resume','POST',{},account.token,200);
+           assert.equal(resumed.state,'open'); assert.equal(resumed.guestURL,opened.guestURL); assert.equal(resumed.closesAt,opened.closesAt);
+           assert.equal((await req(guestPath,'GET',undefined,null,200)).state,'open');
+           await req(guestPath,'POST',{title:'Synthetic resumed',submissionId:randomUUID()},null,201);
+           const queue=await req(path+'/queue','GET',undefined,account.token,200);
+           assert.equal(queue.songs.length,2);
+           assert.equal(queue.event.requestCount,2);
+           console.log('LIVE_PAUSE_RESUME_SMOKE=PASS');
+          } finally {
+           await req('dj/account/delete','POST',{password},account.token,200);
+           console.log('Synthetic test account and its invite removed.');
+          }
+          JS
+          
