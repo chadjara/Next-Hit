@@ -10,6 +10,21 @@ def fold(s):
     return ' '.join(''.join(c if c.isalnum() else ' ' for c in unicodedata.normalize('NFKD', s).casefold() if not unicodedata.combining(c)).split())
 def clean(s):
     return unicodedata.normalize('NFC',' '.join(s.split()))
+class StreamingMember(io.RawIOBase):
+    """Adapt a tarfile streaming member to a non-seekable RawIOBase."""
+    def __init__(self, member):
+        super().__init__()
+        self.member=member
+    def readable(self):
+        return True
+    def readinto(self, buffer):
+        data=self.member.read(len(buffer))
+        buffer[:len(data)]=data
+        return len(data)
+    def close(self):
+        if not self.closed:
+            self.member.close()
+        super().close()
 def main():
     csv.field_size_limit(5_000_000)
     p=argparse.ArgumentParser()
@@ -40,21 +55,25 @@ def main():
         for member in tf:
             if not member.name.endswith('/canonical_musicbrainz_data.csv'): continue
             member_found=True
-            with io.TextIOWrapper(tf.extractfile(member),encoding='utf-8',newline='') as text:
+            with io.TextIOWrapper(io.BufferedReader(StreamingMember(tf.extractfile(member))),encoding='utf-8',newline='') as text:
                 for row in csv.DictReader(text):
                     total+=1
                     if total%3_000_000==0: print(f'Read {total:,} source rows, matched {matched:,}',flush=True)
-                    credit=row['artist_credit_name']; g=groups(credit)
+                    credit=row['artist_credit_name'] or ''; g=groups(credit)
                     if not g: continue
-                    title=clean(row['recording_name']); artist=clean(credit); id=row['recording_mbid'].lower()
+                    title=clean(row['recording_name'] or ''); artist=clean(credit); id=(row['recording_mbid'] or '').lower()
                     if not title or not artist or len(title)>150 or len(artist)>120 or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',id):continue
                     if re.search(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]',title+artist): continue
-                    batch.append((id,title,artist,title.lower(),artist.lower(),json.dumps(g,ensure_ascii=False),int(row['score'] or 0)))
+                    try: priority=int(row['score'] or 0)
+                    except ValueError: priority=0
+                    batch.append((id,title,artist,title.lower(),artist.lower(),json.dumps(g,ensure_ascii=False),priority))
                     matched+=1
                     if len(batch)>=5000:
                         db.executemany('INSERT OR IGNORE INTO recordings VALUES (?,?,?,?,?,?,?)',batch); batch.clear()
                 db.executemany('INSERT OR IGNORE INTO recordings VALUES (?,?,?,?,?,?,?)',batch)
             # Read remaining archive members to ensure the decompressor exits cleanly.
+    # Drain tar padding so zstd verifies the complete archive, not just the selected member.
+    while process.stdout.read(1024*1024): pass
     if process.wait()!=0 or not member_found:raise SystemExit('Archive not completely read')
     count=db.execute('SELECT count(*) FROM recordings').fetchone()[0]
     db.execute('CREATE INDEX recording_artist ON recordings(artist_key)')
