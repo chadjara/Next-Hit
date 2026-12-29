@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ExportSongsView: View {
+    @Environment(\.boothPalette) private var palette
     @ObservedObject var app: AppState
     let events: [EventSummary]
 
@@ -53,7 +54,7 @@ struct ExportSongsView: View {
                         } else if let savedName {
                             Label("Saved \(savedName)", systemImage: "checkmark.circle.fill")
                                 .font(Booth.type(15, relativeTo: .subheadline))
-                                .foregroundStyle(Booth.accent)
+                                .foregroundStyle(palette.color)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -162,7 +163,7 @@ struct ExportSongsView: View {
             Button { startExport(selection) } label: {
                 if operation != nil {
                     HStack {
-                        ProgressView().tint(Booth.accent)
+                        ProgressView().tint(palette.color)
                         Text(progress)
                     }
                 } else {
@@ -197,7 +198,7 @@ struct ExportSongsView: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.up.chevron.down").foregroundStyle(Booth.accent)
+                Image(systemName: "chevron.up.chevron.down").foregroundStyle(palette.color)
             }
             .padding(14)
             .background(Booth.field, in: RoundedRectangle(cornerRadius: 14))

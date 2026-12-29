@@ -238,6 +238,7 @@ struct QueueScreen: View {
 }
 
 struct QueueContent: View {
+    @Environment(\.boothPalette) private var palette
     let event: EventSummary
     let contents: QueueContents
     let lastUpdate: Date?
@@ -401,7 +402,7 @@ struct QueueContent: View {
                     } label: {
                         Label(filter.rawValue, systemImage: "line.3.horizontal.decrease.circle")
                             .font(Booth.type(16, strong: true))
-                            .foregroundStyle(Booth.accent)
+                            .foregroundStyle(palette.color)
                             .frame(minHeight: 44)
                     }
                 } else {
@@ -465,7 +466,7 @@ struct QueueContent: View {
         .boothRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Played", systemImage: "checkmark") { onMark(song, .played) }.tint(Booth.raised)
-            Button("Play Next", systemImage: "forward.end") { onMark(song, .next) }.tint(Booth.accentInk)
+            Button("Play Next", systemImage: "forward.end") { onMark(song, .next) }.tint(palette.ink)
         }
         .accessibilityAction(named: Text("Play Next")) { onMark(song, .next) }
         .accessibilityAction(named: Text("Mark Played")) { onMark(song, .played) }
@@ -475,6 +476,7 @@ struct QueueContent: View {
 }
 
 struct QueueTabs: View {
+    @Environment(\.boothPalette) private var palette
     @Binding var selection: QueueFilter
     @Namespace private var indicator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -486,14 +488,14 @@ struct QueueTabs: View {
                 Button { selection = item } label: {
                     Text(item.rawValue)
                         .font(Booth.type(14, relativeTo: .subheadline, strong: true))
-                        .foregroundStyle(selected ? Booth.accent : Booth.muted)
+                        .foregroundStyle(selected ? palette.color : Booth.muted)
                         .frame(maxWidth: .infinity, minHeight: 46)
                 }
                 .buttonStyle(BoothTapStyle(scale: 0.91))
                 .overlay(alignment: .bottom) {
                     if selected {
                         Capsule()
-                            .fill(Booth.accent)
+                            .fill(palette.color)
                             .frame(height: 3)
                             .matchedGeometryEffect(id: "selection", in: indicator)
                             .transition(.identity)
@@ -521,6 +523,7 @@ private extension SongStatus {
 }
 
 struct QueueRow: View {
+    @Environment(\.boothPalette) private var palette
     let song: Song
     let isNew: Bool
     @Environment(\.dynamicTypeSize) private var size
@@ -560,10 +563,10 @@ struct QueueRow: View {
             HStack(spacing: 12) {
                 Text("×\(song.count)")
                     .font(Booth.type(15, relativeTo: .subheadline, strong: true).monospacedDigit())
-                    .foregroundStyle(song.count > 1 ? Booth.accent : Booth.muted)
+                    .foregroundStyle(song.count > 1 ? palette.color : Booth.muted)
                     .padding(.horizontal, 6)
                     .frame(minWidth: 52, minHeight: 34)
-                    .background(song.count > 1 ? Booth.accent.opacity(0.10) : Booth.field,
+                    .background(song.count > 1 ? palette.color.opacity(0.10) : Booth.field,
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .fixedSize()
                 if size.isAccessibilitySize { newBadge }
@@ -586,16 +589,17 @@ struct QueueRow: View {
     private var newBadge: some View {
         Text("New")
             .font(Booth.type(12, relativeTo: .caption, strong: true))
-            .foregroundStyle(Booth.accentInk)
+            .foregroundStyle(palette.ink)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Booth.accent, in: Capsule())
+            .background(palette.color, in: Capsule())
             .opacity(isNew ? 1 : 0)
             .accessibilityHidden(true)
     }
 }
 
 struct SongActions: View {
+    @Environment(\.boothPalette) private var palette
     let song: Song
     let onStatus: (SongStatus) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -614,7 +618,7 @@ struct SongActions: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(song.requestLabel)
-                        .foregroundStyle(Booth.accent)
+                        .foregroundStyle(palette.color)
                         .font(Booth.type(14, relativeTo: .footnote, strong: true))
                         .padding(.top, 5)
                 }

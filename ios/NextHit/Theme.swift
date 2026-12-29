@@ -29,13 +29,176 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
+// A device-local, curated palette. Each swatch has a separate light and dark
+// value chosen for readable controls on all existing surfaces.
+enum AccentPalette: String, CaseIterable, Identifiable {
+    case teal, blue, cyan, indigo, purple, magenta, rose, coral, amber, lime, green, slate
+
+    static let storageKey = "nextHit.accentPalette"
+    static let defaultValue = AccentPalette.teal
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .teal: "Teal"
+        case .blue: "Ocean Blue"
+        case .cyan: "Electric Blue"
+        case .indigo: "Indigo"
+        case .purple: "Purple"
+        case .magenta: "Magenta"
+        case .rose: "Rose"
+        case .coral: "Coral"
+        case .amber: "Amber"
+        case .lime: "Lime"
+        case .green: "Emerald"
+        case .slate: "Slate"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .teal: Booth.adaptive(light: 0x006B58, dark: 0x52F5CF)
+        case .blue: Booth.adaptive(light: 0x174D9E, dark: 0x83BCFF)
+        case .cyan: Booth.adaptive(light: 0x005F80, dark: 0x61E0FF)
+        case .indigo: Booth.adaptive(light: 0x4838A5, dark: 0xB3B0FF)
+        case .purple: Booth.adaptive(light: 0x66359A, dark: 0xD6A7FF)
+        case .magenta: Booth.adaptive(light: 0x852468, dark: 0xF6A4DC)
+        case .rose: Booth.adaptive(light: 0x982944, dark: 0xFFACBA)
+        case .coral: Booth.adaptive(light: 0x963C22, dark: 0xFFB395)
+        case .amber: Booth.adaptive(light: 0x765000, dark: 0xFFD37B)
+        case .lime: Booth.adaptive(light: 0x4C5C0C, dark: 0xD0EA7B)
+        case .green: Booth.adaptive(light: 0x16632E, dark: 0x88E8A0)
+        case .slate: Booth.adaptive(light: 0x45556E, dark: 0xC9D9F2)
+        }
+    }
+    // White on the deeper light-mode accent; dark ink on the luminous dark-mode accent.
+    var ink: Color { Booth.adaptive(light: 0xFFFFFF, dark: 0x0B2425) }
+}
+
+extension EnvironmentValues {
+    @Entry var boothPalette = AccentPalette.defaultValue
+}
+
+struct AccentColorPicker: View {
+    @AppStorage(AccentPalette.storageKey) private var palette = AccentPalette.defaultValue
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        NavigationLink {
+            AccentColorSettings()
+        } label: {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                Image(systemName: "paintpalette").frame(width: 24)
+                    .accessibilityHidden(true)
+                Text("Accent color").font(Booth.type(17))
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                HStack(spacing: 8) {
+                    Circle().fill(palette.color).frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text(palette.title)
+                        .font(Booth.type(15, relativeTo: .subheadline))
+                        .foregroundStyle(Booth.muted)
+                }
+            }
+            .foregroundStyle(Booth.ink)
+            .frame(minHeight: 44)
+        }
+        .accessibilityLabel("Accent color")
+        .accessibilityValue(palette.title)
+    }
+}
+
+struct AccentColorSettings: View {
+    @AppStorage(AccentPalette.storageKey) private var palette = AccentPalette.defaultValue
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Make Next Hit yours.")
+                    .font(Booth.type(24, relativeTo: .title2, strong: true))
+                    .accessibilityAddTraits(.isHeader)
+                BoothMessage(text: "Choose a color for buttons, highlights and controls. It adapts automatically to light or dark mode and stays on this device.")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("PREVIEW").font(Booth.type(12, relativeTo: .caption, strong: true))
+                        .tracking(1.5).foregroundStyle(Booth.muted)
+                    HStack {
+                        Label("Live event", systemImage: "dot.radiowaves.left.and.right")
+                            .foregroundStyle(palette.color)
+                        Spacer()
+                        Text("×3").foregroundStyle(palette.color).monospacedDigit()
+                    }
+                    .font(Booth.type(16, strong: true))
+                    Label("Share Guest Link", systemImage: "square.and.arrow.up")
+                        .font(Booth.type(16, strong: true))
+                        .foregroundStyle(palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(palette.color, in: RoundedRectangle(cornerRadius: 15))
+                }
+                .padding(16)
+                .background(Booth.field, in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityHidden(true)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 230 : 100), spacing: 12)], spacing: 12) {
+                    ForEach(AccentPalette.allCases) { option in
+                        let selected = palette == option
+                        Button {
+                            palette = option
+                        } label: {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle().fill(option.color).frame(width: 42, height: 42)
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 17, weight: .bold))
+                                            .foregroundStyle(option.ink)
+                                    }
+                                }
+                                .accessibilityHidden(true)
+                                Text(option.title)
+                                    .font(Booth.type(13, relativeTo: .caption, strong: selected))
+                                    .foregroundStyle(Booth.ink)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, minHeight: 94)
+                            .background(Booth.field, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(selected ? option.color : Booth.line, lineWidth: selected ? 2 : 1)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(BoothTapStyle())
+                        .accessibilityLabel(option.title)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                Button("Restore default color") { palette = .defaultValue }
+                    .buttonStyle(BoothButtonStyle())
+                    .disabled(palette == .defaultValue)
+            }
+            .padding(24)
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .background(Booth.background.ignoresSafeArea())
+        .navigationTitle("Accent color")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(AppearancePreference())
+    }
+}
+
 // Keep the setting device-local and use the system's resolved appearance for
 // all custom views, including native sheets, menus, and text input controls.
 struct AppearancePreference: ViewModifier {
     @AppStorage(AppearanceMode.storageKey) private var mode = AppearanceMode.system
+    @AppStorage(AccentPalette.storageKey) private var palette = AccentPalette.defaultValue
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme(mode.colorScheme)
+        content
+            .tint(palette.color)
+            .environment(\.boothPalette, palette)
+            .preferredColorScheme(mode.colorScheme)
     }
 }
 
@@ -81,14 +244,14 @@ enum Booth {
     static let border = adaptive(light: 0x81718F, dark: 0x79689B)
     static let ink = adaptive(light: 0x211A30, dark: 0xF8F5FF)
     static let muted = adaptive(light: 0x5C526D, dark: 0xC8BFDF)
-    static let accent = adaptive(light: 0x006B58, dark: 0x52F5CF)
+    static let accent = AccentPalette.defaultValue.color
     static let violet = adaptive(light: 0x6235A4, dark: 0xB798FF)
-    static let accentInk = adaptive(light: 0xFFFFFF, dark: 0x0B2425)
+    static let accentInk = AccentPalette.defaultValue.ink
     static let error = adaptive(light: 0xA52B3E, dark: 0xFFB4BC)
     static let disabledFill = adaptive(light: 0xDEE8E4, dark: 0x20383E)
     static let recordGroove = adaptive(light: 0xD9CDE9, dark: 0x17162B)
 
-    private static func adaptive(light: Int, dark: Int) -> Color {
+    static func adaptive(light: Int, dark: Int) -> Color {
         Color(uiColor: UIColor { trait in
             let rgb = trait.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat(rgb >> 16 & 255) / 255,
@@ -146,16 +309,17 @@ struct BoothTapStyle: ButtonStyle {
 }
 
 struct BoothButtonStyle: ButtonStyle {
+    @Environment(\.boothPalette) private var palette
     var prominent = false
     var compact = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: compact ? 12 : 15, style: .continuous)
-        let primaryFill = enabled ? Booth.accent : Booth.disabledFill
+        let primaryFill = enabled ? palette.color : Booth.disabledFill
         configuration.label
             .font(Booth.type(compact ? 14 : 16, relativeTo: compact ? .subheadline : .body, strong: true))
-            .foregroundStyle(enabled ? (prominent ? Booth.accentInk : Booth.ink) : Booth.muted)
+            .foregroundStyle(enabled ? (prominent ? palette.ink : Booth.ink) : Booth.muted)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, compact ? 8 : 12)
@@ -188,11 +352,13 @@ struct BoothBrand: View {
 
 // Grooves and two short highlights stay crisp at both list and illustration sizes.
 struct Vinyl: View {
+    @Environment(\.boothPalette) private var palette
     var diameter: CGFloat = 112
-    var label = Booth.accent
+    var label: Color? = nil
     @Environment(\.recordPressed) private var recordPressed
 
     var body: some View {
+        let label = self.label ?? palette.color
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let r = min(center.x, center.y)
@@ -214,7 +380,7 @@ struct Vinyl: View {
                 }
             }
             context.fill(disc(r * 0.36), with: .color(label))
-            context.stroke(disc(r * 0.27), with: .color(Booth.accentInk.opacity(0.32)), lineWidth: 0.8)
+            context.stroke(disc(r * 0.27), with: .color(palette.ink.opacity(0.32)), lineWidth: 0.8)
             context.fill(disc(r * 0.07), with: .color(Booth.background))
         }
         .frame(width: diameter, height: diameter)
@@ -224,10 +390,11 @@ struct Vinyl: View {
 }
 
 struct EventStatus: View {
+    @Environment(\.boothPalette) private var palette
     let phase: EventPhase
     var body: some View {
         let color: Color = switch phase {
-        case .open: Booth.accent
+        case .open: palette.color
         case .draft: Booth.violet
         case .closed: Booth.muted
         }
@@ -263,6 +430,7 @@ struct BoothMessage: View {
 }
 
 struct BoothField: ViewModifier {
+    @Environment(\.boothPalette) private var palette
     var focused = false
 
     func body(content: Content) -> some View {
@@ -275,7 +443,7 @@ struct BoothField: ViewModifier {
             .frame(minHeight: 54)
             .background(Booth.field, in: shape)
             .overlay {
-                shape.strokeBorder(focused ? Booth.accent : Booth.border, lineWidth: focused ? 1.5 : 1)
+                shape.strokeBorder(focused ? palette.color : Booth.border, lineWidth: focused ? 1.5 : 1)
                     .animation(.easeOut(duration: 0.16), value: focused)
             }
     }
@@ -292,6 +460,7 @@ struct FieldLabel: View {
 }
 
 struct ChoiceRow: View {
+    @Environment(\.boothPalette) private var palette
     let title: String
     let icon: String
     let selected: Bool
@@ -303,7 +472,7 @@ struct ChoiceRow: View {
             Image(systemName: icon)
                 .font(.body.weight(.medium))
                 .frame(width: 24)
-                .foregroundStyle(selected ? Booth.accent : Booth.muted)
+                .foregroundStyle(selected ? palette.color : Booth.muted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(Booth.type(17)).foregroundStyle(Booth.ink)
@@ -314,7 +483,7 @@ struct ChoiceRow: View {
             if selected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(Booth.accent)
+                    .foregroundStyle(palette.color)
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     .accessibilityHidden(true)
             }
@@ -380,7 +549,6 @@ extension View {
         foregroundStyle(Booth.ink)
             .background(Booth.background.ignoresSafeArea())
             .toolbarBackground(Booth.background, for: .navigationBar)
-            .tint(Booth.accent)
             .modifier(AppearancePreference())
             .navigationBarTitleDisplayMode(.inline)
     }

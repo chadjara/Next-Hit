@@ -39,7 +39,6 @@ struct NextHitApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Booth.background.ignoresSafeArea())
             .foregroundStyle(Booth.ink)
-            .tint(Booth.accent)
             .modifier(AppearancePreference())
             .task { await app.restore() }
             .task(id: scenePhase) {
@@ -62,6 +61,7 @@ struct NextHitApp: App {
 }
 
 struct SignInScreen: View {
+    @Environment(\.boothPalette) private var palette
     @ObservedObject var app: AppState
     @State private var action: AccountAction?
     @State private var email = ""
@@ -168,7 +168,7 @@ struct SignInScreen: View {
                 }
                 if let error { BoothMessage(text: error, warning: true) }
                 Button(action: signIn) {
-                    if busy { ProgressView().tint(Booth.accent).accessibilityLabel("Signing in") }
+                    if busy { ProgressView().tint(palette.color).accessibilityLabel("Signing in") }
                     else {
                         HStack(spacing: 10) {
                             Text("Sign In")
@@ -228,7 +228,7 @@ struct SignInScreen: View {
     private var forgotButton: some View {
         Button("Forgot Password?") { present(.reset) }
             .font(Booth.type(14, relativeTo: .subheadline, strong: true))
-            .foregroundStyle(Booth.accent)
+            .foregroundStyle(palette.color)
             .frame(minHeight: 44)
             .buttonStyle(BoothTapStyle())
             .disabled(busy)

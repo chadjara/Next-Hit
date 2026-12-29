@@ -223,11 +223,55 @@ final class NextHitScreenTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(try contrast(text, surface, style), 4.5)
                 }
             }
+            // Every selectable color must be legible against all app surfaces
+            // and its matching button text, in both resolved appearances.
+            XCTAssertEqual(AccentPalette.allCases.count, 12)
+            XCTAssertEqual(Set(AccentPalette.allCases.map(\.id)).count, 12)
+            XCTAssertEqual(AccentPalette.defaultValue, .teal)
+            for color in AccentPalette.allCases {
+                XCTAssertEqual(AccentPalette(rawValue: color.rawValue), color)
+                for surface in [Booth.background, Booth.field, Booth.raised] {
+                    XCTAssertGreaterThanOrEqual(try contrast(color.color, surface, style), 4.5, color.title)
+                }
+                XCTAssertGreaterThanOrEqual(try contrast(color.ink, color.color, style), 4.5, color.title)
+            }
             XCTAssertGreaterThanOrEqual(try contrast(Booth.accentInk, Booth.accent, style), 4.5)
             XCTAssertGreaterThanOrEqual(try contrast(Booth.muted, Booth.disabledFill, style), 4.5)
             XCTAssertGreaterThanOrEqual(try contrast(Booth.border, Booth.background, style), 3)
             XCTAssertGreaterThanOrEqual(try contrast(Booth.border, Booth.field, style), 3)
         }
+    }
+
+    @MainActor
+    func testAccentColorSettingsOnThisDevice() async throws {
+        let defaults = UserDefaults.standard
+        let savedAccent = defaults.object(forKey: AccentPalette.storageKey)
+        let savedAppearance = defaults.object(forKey: AppearanceMode.storageKey)
+        defer {
+            if let savedAccent { defaults.set(savedAccent, forKey: AccentPalette.storageKey) }
+            else { defaults.removeObject(forKey: AccentPalette.storageKey) }
+            if let savedAppearance { defaults.set(savedAppearance, forKey: AppearanceMode.storageKey) }
+            else { defaults.removeObject(forKey: AppearanceMode.storageKey) }
+        }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let widthClass: UserInterfaceSizeClass = pad ? .regular : .compact
+        let viewport = pad ? CGSize(width: 820, height: 1180) : CGSize(width: 375, height: 812)
+        for (palette, mode) in [(AccentPalette.blue, AppearanceMode.light), (.amber, .dark)] {
+            defaults.set(palette.rawValue, forKey: AccentPalette.storageKey)
+            defaults.set(mode.rawValue, forKey: AppearanceMode.storageKey)
+            XCTAssertEqual(defaults.string(forKey: AccentPalette.storageKey), palette.rawValue)
+            let style: UIUserInterfaceStyle = mode == .light ? .light : .dark
+            try await capture("accent-\(palette.rawValue)-\(mode.rawValue)", NavigationStack {
+                AccentColorSettings()
+            }, viewport: viewport, widthClass: widthClass, style: style, palette: palette)
+            try await capture("accent-settings-\(palette.rawValue)", NotificationSettings(app: AppState(), events: []),
+                              viewport: viewport, widthClass: widthClass, style: style, palette: palette)
+            try await capture("accent-signin-\(palette.rawValue)", SignInScreen(app: AppState()),
+                              viewport: viewport, widthClass: widthClass, style: style, palette: palette)
+        }
+        try await capture("accent-large-type", NavigationStack { AccentColorSettings() },
+                          size: .accessibility1, viewport: viewport, widthClass: widthClass,
+                          style: .dark, palette: .amber)
     }
 
     // Capture the same live, paused, signed-out and settings screens in both
@@ -497,7 +541,7 @@ final class NextHitScreenTests: XCTestCase {
     @MainActor
     private func capture<Content: View>(_ name: String, _ content: Content, size: DynamicTypeSize = .large,
                                         viewport: CGSize? = nil, widthClass: UserInterfaceSizeClass = .compact,
-                                        style: UIUserInterfaceStyle = .dark) async throws {
+                                        style: UIUserInterfaceStyle = .dark, palette: AccentPalette = .defaultValue) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             throw XCTSkip("Screenshots require an iOS window scene.")
         }
@@ -515,7 +559,8 @@ final class NextHitScreenTests: XCTestCase {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Booth.background)
             .foregroundStyle(Booth.ink)
-            .tint(Booth.accent)
+            .tint(palette.color)
+            .environment(\.boothPalette, palette)
             .environment(\.dynamicTypeSize, size)
             .environment(\.horizontalSizeClass, widthClass)
             .environment(\.colorScheme, style == .dark ? .dark : .light))

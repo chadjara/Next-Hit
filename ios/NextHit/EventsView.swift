@@ -297,6 +297,7 @@ private struct ConfirmationNotice: View {
 }
 
 private struct EventRow: View {
+    @Environment(\.boothPalette) private var palette
     let event: EventSummary
     let canMove: Bool
     let onOpen: (String) -> Void
@@ -344,7 +345,7 @@ private struct EventRow: View {
     private var details: some View {
         HStack(spacing: 14) {
             if size < .xxLarge {
-                Vinyl(diameter: 56, label: event.state == .open ? Booth.accent : Booth.violet)
+                Vinyl(diameter: 56, label: event.state == .open ? palette.color : Booth.violet)
             }
             VStack(alignment: .leading, spacing: 7) {
                 ViewThatFits(in: .horizontal) {
@@ -390,6 +391,7 @@ private struct EventRow: View {
 }
 
 struct CreateEventView: View {
+    @Environment(\.boothPalette) private var palette
     @ObservedObject var app: AppState
     let onCreated: (EventSummary) -> Void
 
@@ -435,7 +437,7 @@ struct CreateEventView: View {
                     VStack(spacing: 12) {
                         Button { Task { await create(openNow: true) } } label: {
                             if saving {
-                                ProgressView().tint(Booth.accent).accessibilityLabel("Saving event")
+                                ProgressView().tint(palette.color).accessibilityLabel("Saving event")
                             } else {
                                 Text("Create & Open Requests")
                             }
@@ -552,6 +554,7 @@ struct NotificationHint: View {
 }
 
 struct NotificationSettings: View {
+    @Environment(\.boothPalette) private var palette
     @State private var accountAction: AccountAction?
     @ObservedObject var app: AppState
     let events: [EventSummary]
@@ -565,6 +568,7 @@ struct NotificationSettings: View {
             List {
                 Section("Appearance") {
                     AppearancePicker().boothRow()
+                    AccentColorPicker().boothRow()
                 }
                 Section("Song requests") {
                     Button { showExport = true } label: {
@@ -579,7 +583,7 @@ struct NotificationSettings: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(BoothTapStyle())
-                    .foregroundStyle(Booth.accent)
+                    .foregroundStyle(palette.color)
                     .disabled(busy)
                     .boothRow()
                 }

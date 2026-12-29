@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct GuestShareView: View {
+    @Environment(\.boothPalette) private var palette
     let event: EventSummary
     var onOpenRequests: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -102,7 +103,7 @@ struct GuestShareView: View {
                 Text(copied ? "Copied" : "Copy Link")
             } icon: {
                 Image(systemName: copied ? "checkmark.circle.fill" : "link")
-                    .foregroundStyle(copied ? Booth.accent : Booth.ink)
+                    .foregroundStyle(copied ? palette.color : Booth.ink)
                     .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     .animation(.easeOut(duration: 0.18), value: copied)
             }
